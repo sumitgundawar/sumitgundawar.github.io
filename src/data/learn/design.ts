@@ -2651,7 +2651,7 @@ export const design: Card[] = [
           {
             label: "Google SRE Workbook, Alerting on SLOs",
             url: "https://sre.google/workbook/alerting-on-slos/",
-            supports: "The multi-window multi-burn-rate approach, including that a 14.4 times burn rate over one hour consumes two per cent of a 30-day budget and is worth paging on, while a slower burn over six hours is a ticket.",
+            supports: "The recommended configuration for a 99.9% objective: 14.4 times the sustainable rate over one hour and 6 times over six hours both page, while 1 times over three days is a ticket.",
           },
           {
             label: "Google SRE Book, Monitoring distributed systems",
@@ -2665,13 +2665,13 @@ export const design: Card[] = [
           "An alert is a claim that a human should stop what they are doing right now. Judged that way, most alerting rules do not qualify, and the cost of the ones that do not is not the interruption but the habit: a person who has ignored forty pages will ignore the forty-first, and that is the one that mattered.",
           "The first rule is to alert on symptoms rather than causes. Users notice slow pages and failed requests; they do not notice a full disk, a restarted pod or a queue with 4,000 messages in it, unless one of those is making pages slow, in which case the symptom alert already fired. Cause-based rules multiply as fast as the system grows and go stale silently, because nothing tells you when a threshold stopped mattering.",
           "What to measure for a symptom is well-trodden ground. Google's four golden signals are latency, traffic, errors and saturation. The RED method for request-driven services is rate, errors and duration; the USE method for resources is utilisation, saturation and errors. They overlap deliberately, and any of them is enough. Picking one and applying it consistently is worth more than picking the best one.",
-          "Alert on error budget burn rate rather than on a raw threshold, because a raw threshold either pages on a blip or misses a slow bleed. The SRE Workbook's approach is multi-window and multi-burn-rate: page when the recent burn is fast enough to exhaust a meaningful share of the budget quickly, for example 14.4 times the sustainable rate over an hour, which spends 2% of a 30-day budget in that hour, and confirm it with a longer window so a one-minute spike cannot page anyone. A slower burn, several times the sustainable rate over six hours, is a ticket rather than a page.",
+          "Alert on error budget burn rate rather than on a raw threshold, because a raw threshold either pages on a blip or misses a slow bleed. The SRE Workbook's approach is multi-window and multi-burn-rate: page when the recent burn is fast enough to exhaust a meaningful share of the budget quickly, for example 14.4 times the sustainable rate over an hour, which spends 2% of a 30-day budget in that hour, and confirm it with a longer window so a one-minute spike cannot page anyone. The Workbook's recommended configuration for a 99.9% objective pages twice, at 14.4 times over an hour and 6 times over six hours, and only drops to a ticket at the sustainable rate over three days, by which point 10% of the budget has gone.",
           "Every page needs a runbook link, an owner and an action. If the honest answer to what should I do is wait and see, it should not have woken anyone, and the fix is to make it a dashboard or a ticket. This is also the test that keeps an alerting system from growing without limit: nobody adds an alert they have to write a runbook for unless they mean it.",
           "Finally, review pages the way you review code. Count them per week, name the ones that were not actionable, and delete or demote them in the same meeting. An alerting configuration is the only part of most systems that nobody ever deletes from, which is precisely why it ends up describing a system that stopped existing two architectures ago.",
         ],
         why: "The scarce resource is the attention of the person carrying the pager, and it is spent whether the alert was useful or not. Alerting on symptoms with burn rates keeps the volume proportional to actual user harm, which is the only thing that makes a pager sustainable to carry.",
         inPractice:
-          "The SRE Workbook's multi-window multi-burn-rate alerts are the standard reference: a 14.4 times burn over an hour spends 2% of a 30-day budget and is worth a page, while a slower burn over six hours is a ticket. The four golden signals, RED and USE all exist to answer the same question of what to measure, and consistency beats the choice between them.",
+          "The SRE Workbook's multi-window multi-burn-rate alerts are the standard reference, and its recommended table for a 99.9% objective is worth memorising: an hour at 14.4 times and six hours at 6 times both page, three days at 1 times is a ticket, and the short confirming window is a twelfth of the long one. The four golden signals, RED and USE all exist to answer the same question of what to measure, and consistency beats the choice between them.",
         diagram: {
           caption: "Two windows agreeing before anyone is woken",
           columns: [
@@ -2681,14 +2681,14 @@ export const design: Card[] = [
               { id: "slow", label: "5 minute window", sub: "confirms it is now", kind: "service" },
             ],
             [{ id: "page", label: "Page", sub: "runbook attached", kind: "edge" }],
-            [{ id: "ticket", label: "Ticket", sub: "6 hour slow burn", kind: "external", alternative: true }],
+            [{ id: "ticket", label: "Ticket", sub: "3 days at 1x burn", kind: "external", alternative: true }],
           ],
           edges: [
             { from: "sli", to: "fast", label: "budget spend rate" },
             { from: "sli", to: "slow", label: "recent rate" },
             { from: "fast", to: "page", label: "both agree" },
             { from: "slow", to: "page", label: "both agree" },
-            { from: "fast", to: "ticket", label: "slower burn", async: true },
+            { from: "sli", to: "ticket", label: "3 day window", async: true },
           ],
         },
         check: {

@@ -8,11 +8,15 @@ export const GROUPS = {
   practice: ["testing", "code-quality", "engineering-models"],
   caseStudies: ["netflix", "uber", "twitter-feed", "whatsapp", "classic-designs", "discord", "cloudflare", "dynamodb", "slack"],
   caseStudies2: ["payments", "web-search", "google-maps", "dropbox", "figma"],
+  caseStudies3: ["github", "shopify", "datadog", "monzo", "stripe"],
   interview: ["sd-interview", "seniority"],
   companies: ["company-questions"],
   security: ["appsec", "isolation", "replication-depth"],
-  dissections: ["cursor-git", "openai-agents"],
+  dissections: ["cursor-git", "openai-agents", "openai-postgres", "figma-materializer", "meta-ai-storage"],
   systems: ["consensus", "query-planning", "memory-model", "distributed-time"],
+  aiSystems: ["llm-serving", "retrieval", "llm-evaluation", "llm-guardrails"],
+  osKernel: ["operating-systems", "linux-production"],
+  reliability: ["slo-practice", "incident-response", "oncall"],
 } as const;
 
 export type GroupName = keyof typeof GROUPS;

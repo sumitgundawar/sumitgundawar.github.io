@@ -7,11 +7,15 @@ import { delivery } from "./delivery";
 import { practice } from "./practice";
 import { caseStudies } from "./caseStudies";
 import { caseStudies2 } from "./caseStudies2";
+import { caseStudies3 } from "./caseStudies3";
 import { interview } from "./interview";
 import { companies } from "./companies";
 import { security } from "./security";
 import { dissections } from "./dissections";
 import { systems } from "./systems";
+import { aiSystems } from "./aiSystems";
+import { osKernel } from "./osKernel";
+import { reliability } from "./reliability";
 import type { Card, Level, Topic } from "./types";
 
 export * from "./types";
@@ -26,11 +30,15 @@ export const cards: Card[] = [
   ...practice,
   ...caseStudies,
   ...caseStudies2,
+  ...caseStudies3,
   ...interview,
   ...companies,
   ...security,
   ...dissections,
   ...systems,
+  ...aiSystems,
+  ...osKernel,
+  ...reliability,
 ];
 
 export const allTopics: Topic[] = cards.flatMap((c) => c.topics);

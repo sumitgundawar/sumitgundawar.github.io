@@ -1661,6 +1661,181 @@ export const manifest: CardMeta[] = [
     ]
   },
   {
+    "id": "github",
+    "title": "GitHub: partitioning a monolith's database under load",
+    "summary": "How GitHub split one MySQL cluster by table group without downtime, held the boundaries with linters, chose Vitess for some moves and not others, and replaced Elasticsearch with a code search engine of its own.",
+    "track": "case-study",
+    "group": "caseStudies3",
+    "topics": [
+      {
+        "id": "gh-one-cluster",
+        "title": "One cluster, one blast radius: why GitHub split tables before rows",
+        "level": "intermediate"
+      },
+      {
+        "id": "gh-schema-domains",
+        "title": "A partition boundary you can lint is one you can keep",
+        "level": "advanced"
+      },
+      {
+        "id": "gh-write-cutover",
+        "title": "The copy is easy, the cutover is the outage",
+        "level": "advanced"
+      },
+      {
+        "id": "gh-vitess-choice",
+        "title": "GitHub used Vitess, and declined to use it for everything",
+        "level": "advanced"
+      },
+      {
+        "id": "gh-search-history",
+        "title": "Why a text index built for prose could not search code",
+        "level": "intermediate"
+      },
+      {
+        "id": "gh-blackbird",
+        "title": "Blackbird: an index shaped like code, sharded by content",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "shopify",
+    "title": "Shopify: a platform where one tenant must not sink the rest",
+    "summary": "Why the shop became the sharding key, how pods bound a failure to a slice of tenants, how shops move between shards while live, and what a flash sale demands at the edge.",
+    "track": "case-study",
+    "group": "caseStudies3",
+    "topics": [
+      {
+        "id": "shop-tenancy",
+        "title": "Why the shop, and nothing else, is the shard key",
+        "level": "intermediate"
+      },
+      {
+        "id": "shop-pods",
+        "title": "Sharding spreads load, so what actually contained the blast radius?",
+        "level": "advanced"
+      },
+      {
+        "id": "shop-rebalancing",
+        "title": "Moving a live tenant between shards without telling it",
+        "level": "advanced"
+      },
+      {
+        "id": "shop-flash-sale",
+        "title": "The flash sale: one tenant, one product, and writes that cannot be cached",
+        "level": "advanced"
+      },
+      {
+        "id": "shop-readiness",
+        "title": "Rehearsing a peak you already know the date of",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "datadog",
+    "title": "Datadog: the write path that is never allowed to pause",
+    "summary": "How a metrics pipeline absorbs points it cannot refuse, why its tag index rather than its data failed under cardinality, what each published speed-up is measured against, and how sketches merge percentiles.",
+    "track": "case-study",
+    "group": "caseStudies3",
+    "topics": [
+      {
+        "id": "dd-ingest-shape",
+        "title": "Why can a metrics write path never say no?",
+        "level": "advanced"
+      },
+      {
+        "id": "dd-cardinality",
+        "title": "When tags multiplied, which part of the system gave way?",
+        "level": "advanced"
+      },
+      {
+        "id": "dd-tsdb",
+        "title": "What do the 60x and 5x figures actually compare?",
+        "level": "advanced"
+      },
+      {
+        "id": "dd-sketches",
+        "title": "Why is an average of percentiles wrong, and what replaces it?",
+        "level": "advanced"
+      },
+      {
+        "id": "dd-separate-compute",
+        "title": "What does separating compute from storage cost, and buy?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "monzo",
+    "title": "Monzo: a bank built as two thousand services",
+    "summary": "How a UK bank runs thousands of Go services on one shared library, one Cassandra estate and one ledger, what the count costs, and what regulation adds that an ordinary distributed system never has to answer.",
+    "track": "case-study",
+    "group": "caseStudies3",
+    "topics": [
+      {
+        "id": "monzo-service-count",
+        "title": "Can a bank sensibly run thousands of services?",
+        "level": "advanced"
+      },
+      {
+        "id": "monzo-shared-libraries",
+        "title": "When one library does the plumbing, a defect ships everywhere too",
+        "level": "advanced"
+      },
+      {
+        "id": "monzo-cassandra",
+        "title": "One Cassandra estate, a keyspace per service, and no joins",
+        "level": "advanced"
+      },
+      {
+        "id": "monzo-ledger",
+        "title": "What Monzo has said about its ledger, and what it has not",
+        "level": "advanced"
+      },
+      {
+        "id": "monzo-regulated",
+        "title": "What does regulation add that an ordinary system never has to answer?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "stripe",
+    "title": "Stripe: an API you are not allowed to break",
+    "summary": "How one company keeps a public API working for a decade of callers: versions as small transforms, idempotency, layered load shedding, phased data migrations and one log line per request, with the cost of each promise.",
+    "track": "case-study",
+    "group": "caseStudies3",
+    "topics": [
+      {
+        "id": "stripe-versioning",
+        "title": "One codebase, a hundred API versions, and a chain of small diffs",
+        "level": "advanced"
+      },
+      {
+        "id": "stripe-idempotency",
+        "title": "A timeout cannot tell you whether the charge happened",
+        "level": "intermediate"
+      },
+      {
+        "id": "stripe-rate-limiters",
+        "title": "Four limiters, each guarding a different resource",
+        "level": "advanced"
+      },
+      {
+        "id": "stripe-online-migrations",
+        "title": "The backfill is slow, but the read switch is where it goes wrong",
+        "level": "advanced"
+      },
+      {
+        "id": "stripe-canonical-logs",
+        "title": "One wide line per request answers what metrics cannot",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
     "id": "sd-interview",
     "title": "The system design interview",
     "summary": "A structure that works, and what is actually being assessed.",
@@ -1928,6 +2103,128 @@ export const manifest: CardMeta[] = [
     ]
   },
   {
+    "id": "openai-postgres",
+    "title": "OpenAI: one Postgres primary, 800 million users",
+    "summary": "Why OpenAI kept one unsharded PostgreSQL writer behind ChatGPT, what it did to the write path instead, the mechanisms that make that hard, and the incidents and limits the post leaves in.",
+    "track": "dissection",
+    "group": "dissections",
+    "topics": [
+      {
+        "id": "oaipg-one-writer",
+        "title": "Why one unsharded primary was judged the cheaper risk",
+        "level": "advanced"
+      },
+      {
+        "id": "oaipg-write-path",
+        "title": "What replaces sharding: send the primary fewer writes",
+        "level": "advanced"
+      },
+      {
+        "id": "oaipg-mvcc",
+        "title": "Why one Postgres writer is harder than one writer",
+        "level": "advanced"
+      },
+      {
+        "id": "oaipg-replica-fanout",
+        "title": "Replication is what caps the replica count",
+        "level": "advanced"
+      },
+      {
+        "id": "oaipg-connections",
+        "title": "Connections are a scaling limit of their own",
+        "level": "intermediate"
+      },
+      {
+        "id": "oaipg-discipline",
+        "title": "Rules, not advice, keep a single primary alive",
+        "level": "intermediate"
+      },
+      {
+        "id": "oaipg-the-sev",
+        "title": "The one SEV-0, and what a retry does to a struggling database",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "figma-materializer",
+    "title": "Figma: replacing a system that had grown nine years of exceptions",
+    "summary": "Why Figma's component instance runtime became the bottleneck, what a generic derived-subtree framework changed, why push invalidation beat pull, and how both runtimes were run side by side before cutover.",
+    "track": "dissection",
+    "group": "dissections",
+    "topics": [
+      {
+        "id": "mat-accreted-system",
+        "title": "How a sensible 2016 design became the bottleneck",
+        "level": "intermediate"
+      },
+      {
+        "id": "mat-update-granularity",
+        "title": "Why one edit could lock up the editor for seconds",
+        "level": "advanced"
+      },
+      {
+        "id": "mat-generic-framework",
+        "title": "What a framework that knows nothing about instances looks like",
+        "level": "advanced"
+      },
+      {
+        "id": "mat-push-vs-pull",
+        "title": "Why push invalidation beat the pull model everyone knows",
+        "level": "advanced"
+      },
+      {
+        "id": "mat-orchestration",
+        "title": "Making the order of systems explicit exposed the loops",
+        "level": "advanced"
+      },
+      {
+        "id": "mat-shadow-verification",
+        "title": "Replacing a load-bearing system without breaking millions of files",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "meta-ai-storage",
+    "title": "Meta: the storage layer that must not stall a GPU",
+    "summary": "Why storage became the constraint on a synchronised GPU fleet, how Meta flattened its metadata path, removed the proxy, went regional and tiered its caches, and what the post leaves unsolved and unmeasured.",
+    "track": "dissection",
+    "group": "dissections",
+    "topics": [
+      {
+        "id": "mas-gpu-stall",
+        "title": "Why one slow read can idle a whole training fleet",
+        "level": "advanced"
+      },
+      {
+        "id": "mas-metadata-path",
+        "title": "Three layers of metadata, each reasonable, together a stall",
+        "level": "advanced"
+      },
+      {
+        "id": "mas-remove-the-proxy",
+        "title": "Deleting the proxy, and what the client now owns",
+        "level": "advanced"
+      },
+      {
+        "id": "mas-regional-tradeoff",
+        "title": "Global replication by default no longer holds",
+        "level": "advanced"
+      },
+      {
+        "id": "mas-tiered-cache",
+        "title": "A CPU's memory hierarchy, rebuilt across a datacentre",
+        "level": "intermediate"
+      },
+      {
+        "id": "mas-spikes-and-laggards",
+        "title": "Two failures left, and the honest list of what is unsolved",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
     "id": "consensus",
     "title": "Consensus and the replicated log",
     "summary": "How a group of machines agrees on one order of events, what the algorithm actually forbids, and why a correct implementation is still slow in the places that matter.",
@@ -2067,8 +2364,329 @@ export const manifest: CardMeta[] = [
         "level": "advanced"
       }
     ]
+  },
+  {
+    "id": "llm-serving",
+    "title": "Serving a language model",
+    "summary": "How autoregressive transformers are served in production: the two-phase forward pass, the KV cache that actually runs out, batching, speculation, cost and tail latency, and where each trade has a measurable cost.",
+    "track": "design",
+    "group": "aiSystems",
+    "topics": [
+      {
+        "id": "llm-prefill-decode",
+        "title": "One request, two workloads: why prefill and decode cannot share a queue",
+        "level": "advanced"
+      },
+      {
+        "id": "llm-kv-paging",
+        "title": "The KV cache is what actually runs out, and paging is how to stop wasting it",
+        "level": "advanced"
+      },
+      {
+        "id": "llm-batching",
+        "title": "Why one slow request used to hold a whole batch hostage",
+        "level": "intermediate"
+      },
+      {
+        "id": "llm-speculative",
+        "title": "Speculative decoding: guessing ahead without changing the answer",
+        "level": "advanced"
+      },
+      {
+        "id": "llm-serving-cost",
+        "title": "Cost is a memory question first and a price question last",
+        "level": "intermediate"
+      },
+      {
+        "id": "llm-tail-latency",
+        "title": "What the p99 of a token stream is made of",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "retrieval",
+    "title": "Retrieval for language models",
+    "summary": "How retrieval feeds a generator with a limited context budget: where it fails silently, what chunks, embeddings, fusion and rerankers each give up, and what running the index as a datastore costs.",
+    "track": "design",
+    "group": "aiSystems",
+    "topics": [
+      {
+        "id": "rag-what-breaks",
+        "title": "Why a retrieval augmented system fails before the model speaks",
+        "level": "intermediate"
+      },
+      {
+        "id": "rag-chunking",
+        "title": "A chunk is the unit of retrieval, so where you cut decides what can be found",
+        "level": "intermediate"
+      },
+      {
+        "id": "rag-embeddings",
+        "title": "What an embedding encodes, and why similar is not the same as relevant",
+        "level": "advanced"
+      },
+      {
+        "id": "rag-hybrid",
+        "title": "Lexical and dense retrieval fail on opposite queries, so run both and fuse by rank",
+        "level": "advanced"
+      },
+      {
+        "id": "rag-reranking",
+        "title": "Why a reranker sits behind a cheap first stage and cannot rescue what it never sees",
+        "level": "advanced"
+      },
+      {
+        "id": "rag-index-ops",
+        "title": "Running the vector index as a datastore that silently trades recall",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "llm-evaluation",
+    "title": "Evaluating a system that sounds right",
+    "summary": "How to test a system whose output is fluent, non-deterministic and hard to mark, covering the golden set, model judges, regression gating and online signals, and refusing to treat a green score as evidence.",
+    "track": "practice",
+    "group": "aiSystems",
+    "topics": [
+      {
+        "id": "eval-pass-is-dangerous",
+        "title": "Why a passing evaluation deserves the most suspicion",
+        "level": "intermediate"
+      },
+      {
+        "id": "eval-golden-set",
+        "title": "What makes a golden set worth regressing against",
+        "level": "intermediate"
+      },
+      {
+        "id": "eval-judge-models",
+        "title": "Using a model as a judge without trusting it",
+        "level": "advanced"
+      },
+      {
+        "id": "eval-regression-suite",
+        "title": "Evaluation as continuous integration, minus the determinism",
+        "level": "advanced"
+      },
+      {
+        "id": "eval-online",
+        "title": "What users do before any offline metric moves",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "llm-guardrails",
+    "title": "Guardrails, and what they cannot catch",
+    "summary": "How to defend an LLM application when instructions and data share one channel: constraining what the model can reach, checks that are code, grounding, personal data, and measuring evasion honestly. It refuses to call a filter a control.",
+    "track": "practice",
+    "group": "aiSystems",
+    "topics": [
+      {
+        "id": "guard-injection",
+        "title": "Why can a document give the model orders?",
+        "level": "advanced"
+      },
+      {
+        "id": "guard-trust-boundary",
+        "title": "If the model can be talked into anything, what is it allowed to do?",
+        "level": "advanced"
+      },
+      {
+        "id": "guard-deterministic-first",
+        "title": "Why should a regular expression run before a judge model?",
+        "level": "intermediate"
+      },
+      {
+        "id": "guard-grounding",
+        "title": "Every sentence is supported, so why is the answer wrong?",
+        "level": "advanced"
+      },
+      {
+        "id": "guard-pii",
+        "title": "Where does the personal data go before anyone reads the answer?",
+        "level": "intermediate"
+      },
+      {
+        "id": "guard-evasion",
+        "title": "Why does a guardrail that passed its tests stop working?",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "operating-systems",
+    "title": "The operating system underneath",
+    "summary": "What the kernel does beneath every service: system calls, scheduling, virtual memory, the page cache, descriptors and signals, and why each one shows up as a production symptom rather than an error.",
+    "track": "foundations",
+    "group": "osKernel",
+    "topics": [
+      {
+        "id": "os-syscall-cost",
+        "title": "A system call is cheap until it is made a million times",
+        "level": "intermediate"
+      },
+      {
+        "id": "os-scheduler",
+        "title": "Why a service at 20% CPU can still be waiting for its turn",
+        "level": "advanced"
+      },
+      {
+        "id": "os-virtual-memory",
+        "title": "Memory access cost follows locality, and swap makes a service slow before it makes it dead",
+        "level": "advanced"
+      },
+      {
+        "id": "os-page-cache",
+        "title": "Why the disk is rarely touched, and why free memory is the wrong number to watch",
+        "level": "intermediate"
+      },
+      {
+        "id": "os-fds",
+        "title": "Everything is a descriptor, and the table that holds them has a ceiling",
+        "level": "intermediate"
+      },
+      {
+        "id": "os-signals",
+        "title": "A container that takes the full grace period to stop never heard SIGTERM",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "linux-production",
+    "title": "Linux when production goes wrong",
+    "summary": "The operational view of Linux: who killed the process, what a container limit really does, which per-process limits cause phantom bugs, and how to look at a sick host without making it sicker.",
+    "track": "foundations",
+    "group": "osKernel",
+    "topics": [
+      {
+        "id": "linux-oom-killer",
+        "title": "Exit code 137 means the kernel sent SIGKILL, and it may have picked the wrong victim",
+        "level": "advanced"
+      },
+      {
+        "id": "linux-cgroups",
+        "title": "A CPU limit does not cap utilisation, it pauses the process, and that is latency",
+        "level": "advanced"
+      },
+      {
+        "id": "linux-rlimits",
+        "title": "The limit a service runs with is rarely the one in the config file",
+        "level": "intermediate"
+      },
+      {
+        "id": "linux-load-average",
+        "title": "Load average counts waiting as well as running, so it names no resource",
+        "level": "intermediate"
+      },
+      {
+        "id": "linux-observe-a-box",
+        "title": "The first ten minutes on a sick host, and the tools that make it sicker",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "slo-practice",
+    "title": "Service levels that mean something",
+    "summary": "How to choose an SLI, set a target, write a budget policy that bites, alert on burn rate with the Workbook's actual numbers, and compose service levels across dependencies without pretending failures are independent.",
+    "track": "practice",
+    "group": "reliability",
+    "topics": [
+      {
+        "id": "sli-choice",
+        "title": "Why a perfect success rate can sit on top of a dead product",
+        "level": "intermediate"
+      },
+      {
+        "id": "slo-target-setting",
+        "title": "Where a target comes from, and why an aspirational one gets muted",
+        "level": "intermediate"
+      },
+      {
+        "id": "error-budget-policy",
+        "title": "A budget nobody is bound by is only a dashboard",
+        "level": "advanced"
+      },
+      {
+        "id": "burn-rate-alerting",
+        "title": "How the Workbook gets from a threshold alert to three window pairs",
+        "level": "advanced"
+      },
+      {
+        "id": "slo-composition",
+        "title": "Nine services at three nines do not make three nines",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "incident-response",
+    "title": "Running an incident",
+    "summary": "How an incident is actually run: who commands, why mitigation beats diagnosis, what a status update must say, how a postmortem avoids hindsight, and why the usual response metrics mislead.",
+    "track": "practice",
+    "group": "reliability",
+    "topics": [
+      {
+        "id": "incident-roles",
+        "title": "Why an incident with ten expert debuggers still has no one in charge",
+        "level": "intermediate"
+      },
+      {
+        "id": "incident-mitigate-first",
+        "title": "Why finding the root cause first is the most expensive instinct in the room",
+        "level": "advanced"
+      },
+      {
+        "id": "incident-comms",
+        "title": "What a status update has to say, and why it goes out when nothing has changed",
+        "level": "intermediate"
+      },
+      {
+        "id": "incident-postmortem",
+        "title": "Blameless as a mechanism: asking what made the action reasonable at the time",
+        "level": "advanced"
+      },
+      {
+        "id": "incident-measures",
+        "title": "Measuring the response without teaching people to hide incidents",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "oncall",
+    "title": "On-call that people can sustain",
+    "summary": "How a rotation is sized, what a page must justify, what a runbook has to contain and how toil is capped, treating on-call as a capacity problem with people in it and not as a rota to fill.",
+    "track": "practice",
+    "group": "reliability",
+    "topics": [
+      {
+        "id": "oncall-load",
+        "title": "Why on-call is a capacity problem, not a rota",
+        "level": "intermediate"
+      },
+      {
+        "id": "alert-quality",
+        "title": "What makes an alert worth the interruption",
+        "level": "advanced"
+      },
+      {
+        "id": "runbooks",
+        "title": "Writing for the reader who has no context at 3am",
+        "level": "intermediate"
+      },
+      {
+        "id": "toil-budget",
+        "title": "Toil has a definition, and a budget with teeth",
+        "level": "advanced"
+      }
+    ]
   }
 ];
 
-export const topicCount = 306;
-export const cardCount = 59;
+export const topicCount = 399;
+export const cardCount = 76;

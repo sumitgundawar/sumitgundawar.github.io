@@ -385,7 +385,7 @@ export const security: Card[] = [
         },
         sources: [
           {
-            label: "npm: generating provenance statements",
+            label: "Generating provenance statements, npm docs",
             url: "https://docs.npmjs.com/generating-provenance-statements",
             supports: "That signed provenance attestations, built on Sigstore, let a consumer verify the source repository and build pipeline a package came from.",
           },

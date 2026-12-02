@@ -1329,4 +1329,1564 @@ export const dissections: Card[] = [
       },
     ],
   },
+  {
+    id: "openai-postgres",
+    title: "OpenAI: one Postgres primary, 800 million users",
+    summary:
+      "Why OpenAI kept one unsharded PostgreSQL writer behind ChatGPT, what it did to the write path instead, the mechanisms that make that hard, and the incidents and limits the post leaves in.",
+    track: "dissection",
+    subject: {
+      title: "Scaling PostgreSQL to power 800 million ChatGPT users",
+      url: "https://openai.com/index/scaling-postgresql/",
+      publisher: "OpenAI",
+      published: "2026-01-22",
+      note: "A rare account of refusing to shard, written by someone running the system, with the constraints that made it work and the problems still open left in rather than edited out. The honest reading is a catalogue of what one writer costs, not a template for avoiding sharding.",
+    },
+    topics: [
+      {
+        id: "oaipg-one-writer",
+        title: "Why one unsharded primary was judged the cheaper risk",
+        level: "advanced",
+        body: [
+          "The architecture is easy to state and unusual to find at this size. On Azure PostgreSQL flexible server there is one primary, running in high-availability mode with a hot standby, and nearly 50 read replicas spread over multiple regions. The system remained unsharded. The post reports that load grew by more than 10x over the past year, with read-heavy workloads at millions of queries per second, and all of it still funnels every write through one machine.",
+          "What that buys is mostly the absence of things. There is no routing layer deciding which shard owns a row, no cross-shard transaction, no resharding when a shard runs hot, and no application code that has to know the data is split. Reads fan out to the replicas, a caching layer answers most of them before they reach a database at all, and reads that sit inside a write transaction stay on the primary so they see their own writes.",
+          "What it costs is stated without softening: with only one writer, a single-primary setup cannot scale writes. Every improvement in the post is therefore a way of sending fewer writes to the primary, because no setting makes it accept more than one machine can take. If the primary goes down, the standby can be promoted quickly, but in the meantime writes fail while reads from the replicas carry on, which is a smaller outage rather than none.",
+          "The decision not to shard is the interesting part, and the post gives a cost argument rather than a principle. Sharding the existing workloads would mean changes to hundreds of application endpoints and potentially take months or even years. That is a migration which itself puts a production system at risk for a long time, so the judgement is that a known, bounded limitation on writes is cheaper than a long, uncertain move away from it.",
+          "The way this breaks in production is the one the post concedes: periods of high write traffic still cause trouble. The stance is also explicitly not permanent. The authors say they are not ruling out sharding PostgreSQL in the future but that it is not a near-term priority, which is a statement about ordering of work and not a claim that one writer is enough forever.",
+        ],
+        why:
+          "The useful lesson is how the decision was framed. Sharding was compared against the cost and risk of the migration, not against an ideal end state, and on that basis it lost for now. A team that skips that comparison either shards early and pays for routing and resharding it did not yet need, or refuses to shard on principle and discovers the write ceiling during an outage.",
+        inPractice:
+          "The shape is a read-scaled single writer: one primary with a hot standby, replicas for reads, a cache in front. The post is explicit that this is only a stopping point, because the hardest-to-shard write workloads are still being moved, and that the single writer remains a single point of failure for writes.",
+        diagram: {
+          caption: "One writer, many readers, and the migration they chose not to start",
+          columns: [
+            [
+              { id: "app", label: "Application", sub: "writes and reads", kind: "client" },
+              { id: "cache", label: "Caching layer", sub: "answers most reads", kind: "edge" },
+            ],
+            [
+              { id: "prim", label: "Primary", sub: "the only writer", kind: "data" },
+              { id: "shard", label: "Shard it all", sub: "months or even years", kind: "service", alternative: true },
+            ],
+            [
+              { id: "stby", label: "Hot standby", sub: "promoted on failure", kind: "data" },
+              { id: "reps", label: "Nearly 50 replicas", sub: "across several regions", kind: "data" },
+            ],
+          ],
+          edges: [
+            { from: "app", to: "cache", label: "read first" },
+            { from: "app", to: "prim", label: "every write" },
+            { from: "prim", to: "stby", label: "HA pair" },
+            { from: "prim", to: "reps", label: "streams changes" },
+            { from: "app", to: "shard", label: "the rejected move" },
+          ],
+        },
+        check: {
+          prompt: "What is the main argument the post gives for not sharding the existing workloads?",
+          options: [
+            "The migration would touch hundreds of endpoints and take months or years",
+            "Sharded systems cannot match Postgres on read latency for hot queries",
+            "Azure PostgreSQL flexible server has no supported way to split a database",
+            "A single primary has no ceiling on write throughput that sharding relieves",
+          ],
+          correctIndex: 0,
+          explain:
+            "The argument is about the cost and risk of migrating, not about sharding being bad. The post also admits that one writer cannot scale writes, so the decision is to accept that limit for now rather than start a long move.",
+        },
+        checks: [
+          {
+            prompt: "Why do reads inside a write transaction stay on the primary?",
+            options: [
+              "They are part of the transaction and need to see its own writes",
+              "Replicas reject any query issued from inside an open transaction",
+              "The cache layer cannot serve queries that belong to a transaction",
+              "The standby only accepts reads when a transaction is in progress",
+            ],
+            correctIndex: 0,
+            explain:
+              "A read in the middle of a write transaction has to observe what that transaction has already written, and a replica that is behind cannot guarantee that. The cost is that those reads still land on the one machine the design is trying to protect.",
+          },
+          {
+            prompt: "What happens to writes if the primary fails and the standby is not yet promoted?",
+            options: [
+              "Writes fail while reads from the replicas stay available",
+              "Writes are queued on the replicas and applied after promotion",
+              "Both reads and writes stop until the standby takes over",
+              "Writes continue by being routed to the nearest read replica",
+            ],
+            correctIndex: 0,
+            explain:
+              "Replicas are read-only, so there is nowhere else for a write to go. The post's point is that keeping reads up reduces the severity of the outage, not that writes survive it.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "The topology of one primary with a hot standby and nearly 50 replicas, the 10x load growth, that one writer cannot scale writes, and that sharding would take months or even years across hundreds of endpoints.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-write-path",
+        title: "What replaces sharding: send the primary fewer writes",
+        level: "advanced",
+        body: [
+          "If the primary cannot take more writes, the only lever left is to reduce the number it is asked to take, and the post lists the ways in roughly descending order of ambition. The largest is moving workloads off entirely: shardable, write-heavy workloads were migrated to Azure Cosmos DB, a sharded system. The workloads that are harder to shard are a different matter, and the post says that process is still ongoing.",
+          "Then come the small fixes that an old, fast-grown application tends to accumulate. The post describes fixing application bugs that caused redundant writes, the same row being written repeatedly for no change in meaning. These are cheap to find once someone looks at write volume rather than read volume, and every one removed is capacity the primary gets back without any architectural change.",
+          "Next is smoothing. Lazy writes are introduced where appropriate, so a write that does not need to land immediately can be deferred and spread out instead of arriving in a spike. A write spike is the thing a single writer handles worst, because it has no spare shard to absorb the excess.",
+          "Backfills, the bulk rewrites of existing data that every long-lived system eventually needs, are put under strict rate limits. The post notes that a backfill can sometimes take over a week, which is the visible price of the rule: the job that could have finished in an hour is deliberately stretched so that it cannot starve the live traffic sharing the same single writer.",
+          "The final measure is a rule rather than a technique. New tables are no longer allowed in this PostgreSQL deployment, and new workloads default to sharded systems. It is a blunt instrument, but it stops the problem from growing while the existing workloads are slowly migrated, and it needs no cleverness to enforce.",
+          "The way this goes wrong in production is the one the post admits: the migration of the harder workloads is incomplete, so the primary still carries write load that nobody has found a clean way to move. The measures above buy time and headroom. They do not make the single writer scale.",
+        ],
+        why:
+          "Each measure treats write capacity as a budget that can be overspent by accident. Redundant writes and unthrottled backfills are not design decisions, they are leaks, and with one writer a leak is felt by every user at once. Making the budget visible, and refusing new claims on it, is what stops a single primary from being used up by ordinary development.",
+        inPractice:
+          "The rate-limited backfill is the pattern worth copying, because the temptation is always to run a data fix as fast as possible. A backfill that takes a week is slow and safe, and one that takes an hour is fast and a candidate for the next incident review.",
+        diagram: {
+          caption: "Four ways to shrink the write load, and the one rule that stops it growing",
+          columns: [
+            [{ id: "load", label: "Write load", sub: "all of it hits one primary", kind: "client" }],
+            [
+              { id: "move", label: "Move off", sub: "shardable work to Cosmos DB", kind: "service" },
+              { id: "fix", label: "Redundant writes", sub: "bugs, repeated rows", kind: "service" },
+              { id: "lazy", label: "Lazy writes", sub: "defer and smooth spikes", kind: "service" },
+            ],
+            [
+              { id: "fill", label: "Throttled backfills", sub: "can take over a week", kind: "queue" },
+              { id: "rule", label: "No new tables", sub: "new work defaults to sharded", kind: "edge" },
+            ],
+          ],
+          edges: [
+            { from: "load", to: "move", label: "largest win" },
+            { from: "load", to: "fix", label: "cheap win" },
+            { from: "load", to: "lazy", label: "flatten peaks" },
+            { from: "load", to: "fill", label: "strict limits" },
+            { from: "fill", to: "rule", label: "stop the growth" },
+          ],
+        },
+        check: {
+          prompt: "Why are backfills rate limited even when that makes them take over a week?",
+          options: [
+            "A fast backfill would starve live traffic sharing the single writer",
+            "Replicas cannot apply a backfill's changes any faster than that",
+            "Cosmos DB only accepts bulk loads at a fixed and slow throughput",
+            "A slow backfill is easier to roll back if the data turns out wrong",
+          ],
+          correctIndex: 0,
+          explain:
+            "With one writer there is no spare capacity to absorb a bulk rewrite, so the job is stretched out to stay beneath what the live traffic needs. The week is the cost of protecting everyone else.",
+        },
+        checks: [
+          {
+            prompt: "Which part of the write path is the post explicit is not yet finished?",
+            options: [
+              "Moving the write-heavy workloads that are harder to shard",
+              "Fixing the application bugs that caused redundant writes",
+              "Adding rate limits to the bulk rewrites known as backfills",
+              "Stopping new tables from being created in the deployment",
+            ],
+            correctIndex: 0,
+            explain:
+              "The shardable workloads have moved to Cosmos DB, while the harder ones are described as still ongoing. The other three are things the post presents as done.",
+          },
+          {
+            prompt: "What does the rule about new tables achieve that a guideline would not?",
+            options: [
+              "It stops the primary's workload growing while the old work is moved",
+              "It lets every existing table be migrated to Cosmos DB overnight",
+              "It removes the need for any rate limiting on the remaining writes",
+              "It guarantees all new workloads are cheaper than the ones before",
+            ],
+            correctIndex: 0,
+            explain:
+              "Migration only helps if the load is not being replaced as fast as it is removed. A flat ban is cheap to enforce and means new work defaults to sharded systems from the start.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "The move of shardable write workloads to Azure Cosmos DB, redundant-write fixes, lazy writes, rate-limited backfills that can take over a week, and the ban on new tables.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-mvcc",
+        title: "Why one Postgres writer is harder than one writer",
+        level: "advanced",
+        body: [
+          "A single writer is not intrinsically fragile. What makes this one hard is how PostgreSQL implements concurrent access, multi-version concurrency control, and the post presents it as the mechanism behind most of what follows. When a row is updated, PostgreSQL does not change the row in place. It writes a new version of the whole row and leaves the old one behind for any transaction that might still need to see it.",
+          "Two consequences follow from copying the whole row. Writes are amplified, because changing one small column produces a full new row and the index entries that point at it, so the work done is larger than the change made. Reads are amplified too, because a query may have to step over dead versions that have not yet been cleaned up before it finds the live one.",
+          "The old versions are the debt. They accumulate as bloat in both tables and indexes, which makes everything larger and slower to scan, and they are reclaimed by autovacuum. The post lists the tuning of that process as a source of complexity. The way this breaks in production is that vacuum is a background job competing with the traffic it is cleaning up after, so on a busy primary it can fall behind precisely when the write rate is highest.",
+          "For a full treatment the post points readers to a piece titled The Part of PostgreSQL We Hate the Most, posted on Andy Pavlo's Carnegie Mellon page in April 2023 and, by its own note, written in collaboration with Bohan Zhang. Zhang is the author of the OpenAI post, so this is an engineer citing a critique of PostgreSQL that he helped write before taking on the job of running it at this scale. It explains why the post is candid about the storage engine in a way that vendor engineering writing rarely is.",
+        ],
+        why:
+          "This is the reason the post is cautious about writes and relaxed about reads. Replicas can be added to absorb read load, but the work of producing row versions and cleaning them up happens on the writer, so it cannot be spread across machines. Everything the primary is asked to do is amplified by the storage design.",
+        inPractice:
+          "In practice this shows up as the rules in later topics: keep the write volume low, avoid operations that rewrite whole tables, and treat long-lived idle transactions as hazards, since an open transaction is what stops old row versions from being reclaimed.",
+        diagram: {
+          caption: "An update writes a new row, and the old one becomes debt",
+          columns: [
+            [{ id: "upd", label: "UPDATE one column", sub: "a small logical change", kind: "client" }],
+            [
+              { id: "newrow", label: "New full row", sub: "plus new index entries", kind: "data" },
+              { id: "oldrow", label: "Old row version", sub: "kept for open readers", kind: "data", alternative: true },
+            ],
+            [
+              { id: "amp", label: "Write amplification", sub: "more work than the change", kind: "service" },
+              { id: "bloat", label: "Table, index bloat", sub: "dead versions pile up", kind: "service" },
+            ],
+            [{ id: "vac", label: "Autovacuum", sub: "tuning is its own problem", kind: "queue" }],
+          ],
+          edges: [
+            { from: "upd", to: "newrow", label: "copy whole row" },
+            { from: "upd", to: "oldrow", label: "leave behind" },
+            { from: "newrow", to: "amp", label: "costs writes" },
+            { from: "oldrow", to: "bloat", label: "costs space and reads" },
+            { from: "bloat", to: "vac", label: "reclaimed by" },
+          ],
+        },
+        check: {
+          prompt: "What does it mean that an update causes write amplification in PostgreSQL?",
+          options: [
+            "A whole new row version is written, so the work exceeds the change",
+            "Every update is also copied to each of the read replicas in turn",
+            "The write is repeated until the standby confirms that it arrived",
+            "Each update is logged twice, once to the table and once to a cache",
+          ],
+          correctIndex: 0,
+          explain:
+            "Updating one column writes a complete new row, along with index entries pointing at it, so the physical work is larger than the logical change. Replica copying is a separate mechanism and is not what the term describes here.",
+        },
+        checks: [
+          {
+            prompt: "Who wrote The Part of PostgreSQL We Hate the Most, which the post links to?",
+            options: [
+              "Andy Pavlo, with the author of the OpenAI post itself",
+              "The OpenAI engineers who run the PostgreSQL deployment",
+              "The Azure PostgreSQL team that helped with the post",
+              "The maintainers of the PostgreSQL project itself",
+            ],
+            correctIndex: 0,
+            explain:
+              "It was posted on Pavlo's Carnegie Mellon page in 2023 and names Bohan Zhang as a collaborator, and Zhang went on to write the OpenAI post that links to it. The critique came first and is not OpenAI material, which is why the attribution is worth keeping straight.",
+          },
+          {
+            prompt: "Why does adding read replicas not relieve the cost of MVCC?",
+            options: [
+              "Row versions are produced and cleaned up on the writer",
+              "Replicas cannot hold row versions that are older than the primary",
+              "Replicas disable autovacuum to keep up with the replication stream",
+              "Reads on a replica are always slower than reads on the primary",
+            ],
+            correctIndex: 0,
+            explain:
+              "The amplification comes from writing versions and later reclaiming them, which are writer-side work. Replicas help with reads and do nothing for that, which is why the post focuses on reducing the writes themselves.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "That an update copies the whole row, causing write and read amplification, table and index bloat and autovacuum tuning complexity, and the link to the Pavlo piece.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-replica-fanout",
+        title: "Replication is what caps the replica count",
+        level: "advanced",
+        body: [
+          "Adding replicas looks free, since reads are the cheap side, but the primary pays for each one. It streams its write-ahead log, the record of every change, to every replica so that each can replay it, and that streaming is work done by the one machine already carrying all the writes. The post states the consequence directly: replicas cannot be added indefinitely without eventually overloading the primary. Nearly 50 is therefore not an arbitrary figure, it is a point on a curve.",
+          "The proposed answer is cascading replication, in which intermediate replicas relay the log to downstream replicas, so the primary streams to a few and they stream to the rest. The post says OpenAI is working with the Azure PostgreSQL team on it, and that it could let them go to potentially over a hundred replicas without the primary carrying the full fan-out.",
+          "It is described as still in testing, and the post is candid about why it is not simply switched on. Cascading introduces additional operational complexity, particularly around failover management. A replica that relays changes to others is now load-bearing, so if it fails, everything downstream of it loses its source and has to be pointed somewhere else, which is a topology problem that does not exist when every replica reads directly from the primary.",
+          "The way this breaks in production is therefore a trade of one limit for another. Flat replication fails by overloading the primary as the count rises, and cascading fails by making a single replica failure a regional event for its children. Neither is free, and the post presents the second as the preferable problem rather than a solved one.",
+          "The word that matters in the post is still. This is a stated current limit with a proposed fix that has not shipped, and a reader should treat the over-a-hundred figure as the target of testing, not as a number OpenAI has achieved.",
+        ],
+        why:
+          "Read scaling is usually described as horizontal and unbounded, and this is the cost that makes it bounded. The reason it matters is that the constraint is on the primary, so it lands on exactly the component the design cannot replicate. Adding the fiftieth replica makes the writer slightly worse at the one thing only it can do.",
+        inPractice:
+          "Cascading replication is a feature of PostgreSQL itself, where a standby can serve as the upstream for other standbys. What the post adds is the honest accounting: the feature is available, and the work is in managing failover across a tree rather than a flat set.",
+        diagram: {
+          caption: "Flat replication loads the primary; cascading moves the load and adds a failure mode",
+          columns: [
+            [{ id: "prim", label: "Primary", sub: "streams WAL to replicas", kind: "data" }],
+            [
+              { id: "flat", label: "Direct replicas", sub: "nearly 50 today", kind: "data" },
+              { id: "mid", label: "Relay replica", sub: "relays WAL downstream", kind: "data", alternative: true },
+            ],
+            [
+              { id: "limit", label: "Primary overload", sub: "cannot add indefinitely", kind: "external" },
+              { id: "down", label: "Downstream replicas", sub: "possibly over a hundred", kind: "external", alternative: true },
+            ],
+          ],
+          edges: [
+            { from: "prim", to: "flat", label: "every replica" },
+            { from: "prim", to: "mid", label: "a few relays" },
+            { from: "flat", to: "limit", label: "fan-out cost" },
+            { from: "mid", to: "down", label: "relays onward" },
+          ],
+        },
+        check: {
+          prompt: "Why does adding replicas eventually overload the primary?",
+          options: [
+            "It must stream its write-ahead log to every replica it has",
+            "Each replica sends its read queries back to the primary to check",
+            "Replicas take locks on the primary's tables while they replay",
+            "The primary must re-run every query that a replica has answered",
+          ],
+          correctIndex: 0,
+          explain:
+            "Streaming changes to each replica is work performed by the primary, and it grows with the number of replicas. That is why a cheap-looking read scaling lever eventually presses on the single writer.",
+        },
+        checks: [
+          {
+            prompt: "What operational complexity does cascading replication add?",
+            options: [
+              "Failover management, since a relaying replica downstream depends on",
+              "Slower reads, because each query has to pass through a relay first",
+              "A requirement that every replica use the same Azure region",
+              "Loss of the hot standby, which must be repurposed as a relay",
+            ],
+            correctIndex: 0,
+            explain:
+              "An intermediate replica is now a source for others, so its failure orphans everything beneath it. The post names failover management as the specific difficulty.",
+          },
+          {
+            prompt: "What is the status of cascading replication in the post?",
+            options: [
+              "Still in testing, aimed at potentially over a hundred replicas",
+              "In production, and already serving over a hundred replicas",
+              "Rejected, because it cannot be combined with the hot standby",
+              "Deployed in one region and pending rollout to the others",
+            ],
+            correctIndex: 0,
+            explain:
+              "The post describes it as work with the Azure PostgreSQL team that is still in testing. The hundred-replica figure is a target, not a reported result.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "That the primary streams WAL to every replica, that replicas cannot be added indefinitely, and that cascading replication is in testing with added failover complexity.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-connections",
+        title: "Connections are a scaling limit of their own",
+        level: "intermediate",
+        body: [
+          "A database instance has a ceiling on how many clients can be connected at once, and in Azure PostgreSQL the post gives it as 5,000 per instance. Opening a connection is also not free, and a large application fleet that opens and closes them constantly spends real time and memory on the handshake. The way this breaks in production is a connection storm, where a spike in application load exhausts the limit and the database refuses new clients even though it has CPU to spare.",
+          "The fix is PgBouncer, a proxy that holds a small pool of real connections to Postgres and lets many client connections share it, in statement or transaction pooling mode. The post reports the effect on latency: the average connection time dropped from 50 milliseconds to 5. Pooling mode names a trade, since the more aggressively the proxy reuses a connection the less each client can rely on session state staying put.",
+          "The topology is deliberate. Each read replica has its own Kubernetes deployment running multiple PgBouncer pods, and several such deployments sit behind one Kubernetes Service. The proxy, its clients and the replicas are co-located in the same region, which keeps the extra hop short. The post also names idle_in_transaction_session_timeout as a setting worth configuring, since a client that opens a transaction and then does nothing holds a connection hostage.",
+        ],
+        why:
+          "Connection count is the limit that arrives before CPU does. A pooler turns thousands of application connections into a handful of server ones, so the cost of the fleet's size is paid in the proxy tier, which can be scaled sideways, instead of in the database.",
+        inPractice:
+          "The structure is one proxy deployment per replica. A failure in one pooler fleet then affects one replica's traffic rather than all of it, at the price of running and tuning a proxy tier next to every database.",
+        diagram: {
+          caption: "A proxy tier per replica turns many client connections into few",
+          columns: [
+            [{ id: "cli", label: "Application pods", sub: "thousands of connections", kind: "client" }],
+            [{ id: "svc", label: "Kubernetes Service", sub: "one address for proxies", kind: "edge" }],
+            [
+              { id: "pgb1", label: "PgBouncer pods A", sub: "deployment for replica A", kind: "service" },
+              { id: "pgb2", label: "PgBouncer pods B", sub: "deployment for replica B", kind: "service" },
+            ],
+            [
+              { id: "ra", label: "Read replica A", sub: "limit of 5,000", kind: "data" },
+              { id: "rb", label: "Read replica B", sub: "same region as proxy", kind: "data" },
+            ],
+          ],
+          edges: [
+            { from: "cli", to: "svc", label: "many clients" },
+            { from: "svc", to: "pgb1", label: "spread" },
+            { from: "svc", to: "pgb2", label: "spread" },
+            { from: "pgb1", to: "ra", label: "few pooled" },
+            { from: "pgb2", to: "rb", label: "few pooled" },
+          ],
+        },
+        check: {
+          prompt: "What does the post report PgBouncer did to average connection time?",
+          options: [
+            "Cut it from 50 milliseconds to 5 milliseconds",
+            "Cut it from 500 milliseconds to 50 milliseconds",
+            "Cut it from 5 milliseconds to 0.5 milliseconds",
+            "Cut it from 50 seconds to 5 seconds on average",
+          ],
+          correctIndex: 0,
+          explain:
+            "The post gives the average connection time falling from 50 ms to 5 ms after pooling was introduced. The other figures are the same ratio at a different scale, which is exactly why the number has to come from the source.",
+        },
+        checks: [
+          {
+            prompt: "Why co-locate the proxy, its clients and the replicas in one region?",
+            options: [
+              "To keep the added network hop short and cheap",
+              "Because PgBouncer cannot pool across regional boundaries",
+              "To let all the replicas share one set of pooled connections",
+              "Because Azure allows only one proxy per region per database",
+            ],
+            correctIndex: 0,
+            explain:
+              "The proxy adds a hop to every query, and a cross-region hop would add latency on every one. Keeping the three together limits that cost.",
+          },
+          {
+            prompt: "What does idle_in_transaction_session_timeout guard against?",
+            options: [
+              "A client holding a connection open inside an unfinished transaction",
+              "A replica falling behind the primary while a query is running",
+              "A schema change that rewrites a table and blocks other writers",
+              "A pooler restarting while clients still have queries in flight",
+            ],
+            correctIndex: 0,
+            explain:
+              "A transaction left open and idle holds a connection and delays cleanup of old row versions. The timeout ends it automatically so that one careless client cannot hold either.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "The 5,000 connection limit, statement or transaction pooling, the 50 ms to 5 ms drop, the per-replica Kubernetes deployments behind one Service, region co-location and idle_in_transaction_session_timeout.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-discipline",
+        title: "Rules, not advice, keep a single primary alive",
+        level: "intermediate",
+        body: [
+          "A single primary has no slack, so the post is largely a list of things that engineers on the other side of the database are not allowed to do. Schema changes are restricted to lightweight ones, meaning nothing that rewrites a whole table, and they run under a strict 5-second timeout so that a change that cannot finish quickly is abandoned rather than allowed to hold a lock and queue every write behind it. Creating and dropping indexes concurrently is permitted, and changes are limited to existing tables.",
+          "The query rules are as specific. Multi-table joins are avoided, and the join logic is moved into the application, which turns one heavy database query into several light ones whose cost lands on a tier that scales. The post gives the cautionary instance: one extremely costly query that joined 12 tables, which had caused past SEVs. ORM-generated SQL is reviewed too, because object-relational mappers write queries that nobody on the team typed.",
+          "Rate limiting is applied at several layers: the application, the connection pooler, the proxy and the query layer. The ORM layer was extended to support rate limiting and, when needed, to block a specific query digest entirely, so a query that is hurting the primary can be switched off without a deploy.",
+          "Workload isolation sits alongside. Requests are split into low-priority and high-priority tiers and routed to separate instances, so a noisy, unimportant workload cannot take capacity from the important ones.",
+          "What these have in common is that none of them is a technique. They are constraints that remove a class of mistake, and the reason to write them down as rules rather than advice is how organisations behave as they grow. A guideline depends on every engineer having read it, remembered it and agreed with it, and the number of people for whom that is true falls as headcount rises.",
+          "A rule enforced by a timeout, a blocked digest or a review gate does not depend on anyone's memory, and it fails loudly at the moment of the mistake rather than weeks later in an incident. The way this breaks in production without them is mundane: a well-meaning change, such as an index added without the concurrent option or a convenient join, takes a lock or a CPU that the only writer cannot spare.",
+          "The cost is also real and the post does not hide it. Moving joins into the application shifts complexity onto application developers, and a 5-second limit will sometimes reject a change that was perfectly safe. Constraints like these are paid for in friction and in a slower development loop, which is the price of a single point that cannot absorb an error.",
+        ],
+        why:
+          "The argument is about enforcement more than about any single rule. Advice scales with the number of people who read it, while an automated limit scales with the number of people who make mistakes, and the second group is always larger. For a component with no spare capacity, only the constraints that are built into the system survive turnover and growth.",
+        inPractice:
+          "A short lock timeout on schema changes and concurrent index builds are ordinary PostgreSQL features. The post's contribution is applying them as policy: a change that cannot meet the limit does not run, and a query can be blocked by digest at the ORM layer without redeploying.",
+        diagram: {
+          caption: "Each rule removes a class of mistake before it reaches the primary",
+          columns: [
+            [{ id: "eng", label: "Engineers", sub: "a growing organisation", kind: "client" }],
+            [
+              { id: "schema", label: "Schema rules", sub: "light changes, 5 s timeout", kind: "edge" },
+              { id: "query", label: "Query rules", sub: "no wide joins, review ORM", kind: "edge" },
+              { id: "rate", label: "Rate limits", sub: "app, pooler, proxy, query", kind: "edge" },
+            ],
+            [{ id: "prim", label: "Primary", sub: "no slack to spare", kind: "data" }],
+          ],
+          edges: [
+            { from: "eng", to: "schema", label: "changes" },
+            { from: "eng", to: "query", label: "queries" },
+            { from: "eng", to: "rate", label: "traffic" },
+            { from: "schema", to: "prim", label: "safe ones only" },
+            { from: "query", to: "prim", label: "cheap ones only" },
+            { from: "rate", to: "prim", label: "capped load" },
+          ],
+        },
+        check: {
+          prompt: "Why does the post limit schema changes to a strict 5-second timeout?",
+          options: [
+            "A change that cannot finish quickly is abandoned instead of holding locks",
+            "A longer change would be replicated to the standby before it completes",
+            "The Azure service refuses any schema change that runs for longer",
+            "A slow change would force every replica to be rebuilt from scratch",
+          ],
+          correctIndex: 0,
+          explain:
+            "A long-running change can hold a lock and queue every write behind it, and with one writer that stalls the product. A timeout turns a potential incident into a failed change that can be retried.",
+        },
+        checks: [
+          {
+            prompt: "What does moving join logic into the application achieve?",
+            options: [
+              "It replaces one heavy database query with lighter ones on a scalable tier",
+              "It lets the cache layer store the joined result for every user at once",
+              "It removes the need to review any of the SQL the ORM generates",
+              "It allows joins to run on the standby rather than on the primary",
+            ],
+            correctIndex: 0,
+            explain:
+              "The database is the single resource that cannot scale out, so work that can be done in the application tier is moved there. The 12-table query is the example of what the move is meant to prevent.",
+          },
+          {
+            prompt: "Why is a rule more durable than a guideline as an organisation grows?",
+            options: [
+              "It is enforced mechanically and needs nobody to remember it",
+              "It is easier to read, so new engineers adopt it more quickly",
+              "It is reviewed by a committee, which keeps the standard consistent",
+              "It is written by the most senior engineer, so it carries authority",
+            ],
+            correctIndex: 0,
+            explain:
+              "A guideline depends on each person knowing and agreeing with it, which fails as headcount grows. A limit enforced by the system acts at the moment of the mistake regardless of who made it.",
+          },
+          {
+            prompt: "What can blocking a query digest at the ORM layer do?",
+            options: [
+              "Switch off one harmful query shape without deploying new code",
+              "Rewrite the query automatically into a cheaper equivalent form",
+              "Route the query to a replica where it cannot affect the primary",
+              "Cache the result of the query for later callers to reuse",
+            ],
+            correctIndex: 0,
+            explain:
+              "A digest groups queries of the same shape, so blocking it stops that shape entirely. That gives operators a fast off switch when one query is hurting the only writer.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "The lightweight-schema rule with a 5-second timeout, concurrent indexes, avoiding multi-table joins, the 12-table query, ORM review, layered rate limiting, digest blocking and priority tiers.",
+          },
+        ],
+      },
+      {
+        id: "oaipg-the-sev",
+        title: "The one SEV-0, and what a retry does to a struggling database",
+        level: "advanced",
+        body: [
+          "The post reports five-nines availability in production and low double-digit millisecond p99 client-side latency, with only one SEV-0 PostgreSQL incident in the past 12 months. That incident came during the ChatGPT ImageGen launch, when write traffic suddenly surged by more than 10x and over 100 million new users signed up within a week. It is the case the whole design was exposed to, and it is the one the post chooses to describe.",
+          "The post is general about the mechanism of such incidents. Overload can come from a caching-layer failure causing widespread cache misses, from a surge of expensive multi-way joins saturating the CPU, or from a write storm after a feature launch. As the load rises, latency rises, and requests start to time out.",
+          "The failure then feeds itself. Timed-out requests are retried, and the post's phrase is that retries further amplify the load, triggering a vicious cycle. The database is slow, so clients retry, so the database receives more work than before, so it is slower still. The traffic that arrives is no longer the traffic users intended, it is that traffic multiplied by the number of attempts each request makes.",
+          "That is the argument for the rate limiting and load shedding in the post: a limit at the application, pooler, proxy or query layer cuts the loop by refusing work early, rather than letting every attempt queue. ",
+          "A coda from outside the post concerns the same kind of machinery. A status page write-up from OpenAI, which dates itself to 21 November without giving a year, describes an incident between 1:48 and 5:21 PT caused by maintenance on a PostgreSQL service used by the Primary API service, which made both of its read replicas fail at once. The replicas were load-bearing, so the request paths that depended on them also failed, with a 75% failure rate on paid and free ChatGPT, and the Primary API provides user and service-to-service authentication across the entire stack. The write-up does not say that this is the same deployment the January post describes, and the post does not discuss it.",
+        ],
+        why:
+          "Retry amplification is how a recoverable slowdown becomes an outage. A system that is merely slow is usually survivable, but one that responds to slowness by sending more work is in a feedback loop that needs something external to break it, which is what shedding load at the edge does.",
+        inPractice:
+          "The status write-up shows the same shape from a different side: replicas treated as optional capacity were in fact load-bearing, and a dependency shared by authentication turned a database problem into a product-wide one. A shared dependency is a blast radius, whatever the architecture diagram says.",
+        diagram: {
+          caption: "Slowness causes retries, retries cause load, and load causes more slowness",
+          columns: [
+            [{ id: "trig", label: "Trigger", sub: "cache miss, joins, or writes", kind: "client" }],
+            [{ id: "slow", label: "Database slows", sub: "latency climbs, timeouts", kind: "data" }],
+            [
+              { id: "retry", label: "Clients retry", sub: "each request tried again", kind: "service", alternative: true },
+              { id: "shed", label: "Shed load early", sub: "limits at app and proxy", kind: "edge" },
+            ],
+            [{ id: "more", label: "More load arrives", sub: "traffic times attempts", kind: "external" }],
+          ],
+          edges: [
+            { from: "trig", to: "slow", label: "overload" },
+            { from: "slow", to: "retry", label: "timeouts" },
+            { from: "retry", to: "more", label: "amplifies" },
+            { from: "more", to: "slow", label: "vicious cycle" },
+            { from: "slow", to: "shed", label: "how to break it" },
+          ],
+        },
+        check: {
+          prompt: "What does the post say happens when a slow database causes clients to retry?",
+          options: [
+            "Retries amplify the load and trigger a vicious cycle",
+            "Retries are absorbed by the read replicas without any effect",
+            "Retries are dropped by the pooler once the limit is reached",
+            "Retries succeed because the cache serves the repeated request",
+          ],
+          correctIndex: 0,
+          explain:
+            "Each timed-out request returns as another attempt, so the database receives more work precisely when it is least able to handle it. The loop needs an external limit to break it.",
+        },
+        checks: [
+          {
+            prompt: "What triggered the one SEV-0 PostgreSQL incident the post reports?",
+            options: [
+              "A surge of more than 10x in write traffic at the ImageGen launch",
+              "A failed schema change that rewrote a very large table in place",
+              "The loss of the hot standby during a scheduled maintenance window",
+              "A bug in the ORM that generated a join across twelve tables",
+            ],
+            correctIndex: 0,
+            explain:
+              "The post describes write traffic surging by more than 10x as over 100 million new users signed up within a week. That is the single-writer weakness the post admits to elsewhere.",
+          },
+          {
+            prompt: "In the status write-up, why did a replica failure take down more than the replicas?",
+            options: [
+              "The replicas were load-bearing for the Primary API's request paths",
+              "The replicas held the only copy of the user authentication keys",
+              "The primary database was shut down automatically alongside them",
+              "The maintenance also removed the cache that sat in front of them",
+            ],
+            correctIndex: 0,
+            explain:
+              "The write-up says the read replicas were load-bearing, so paths that depended on them failed, and that the Primary API handles authentication across the whole stack. The replicas were not a backup, they were in the request path.",
+          },
+        ],
+        sources: [
+          {
+            label: "OpenAI, Scaling PostgreSQL to power 800 million ChatGPT users (2026)",
+            url: "https://openai.com/index/scaling-postgresql/",
+            supports: "The single SEV-0 during the ImageGen launch, the 10x write surge and 100 million sign-ups, the causes of overload, and the retry-driven vicious cycle.",
+          },
+          {
+            label: "OpenAI status page, Elevated Errors on API and ChatGPT",
+            url: "https://status.openai.com/incidents/01JMYB602A6H2E04Y1497J434X/write-up",
+            supports: "The 1:48 to 5:21 PT window, maintenance on a Primary API PostgreSQL service, both read replicas failing together, the 75% failure rate on ChatGPT, and the Primary API's authentication role.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "figma-materializer",
+    title: "Figma: replacing a system that had grown nine years of exceptions",
+    summary:
+      "Why Figma's component instance runtime became the bottleneck, what a generic derived-subtree framework changed, why push invalidation beat pull, and how both runtimes were run side by side before cutover.",
+    track: "dissection",
+    subject: {
+      title: "How we rebuilt the foundations of component instances",
+      url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+      publisher: "Figma",
+      published: "2026-03-17",
+      note: "Unusually willing to name the design it rejected and give the reason, rather than presenting the chosen architecture as the only possible one. The verification strategy is described in enough detail to copy, and the costs of the new approach are admitted in the same breath as the gains.",
+    },
+    topics: [
+      {
+        id: "mat-accreted-system",
+        title: "How a sensible 2016 design became the bottleneck",
+        level: "intermediate",
+        body: [
+          "The old system was called Instance Updater, and the post is careful to say that its design made sense in 2016. It was a self-contained runtime that resolved the properties of a component instance, managed the instance's structure and kept it in sync with its main component. Whenever one of Figma's layout engines met an instance, it delegated to Instance Updater rather than reasoning about it, which kept the knowledge of what an instance is in exactly one place.",
+          "Then the features arrived. Auto layout in 2019, variants in 2020, component properties in 2022 and variables in 2023 each had to interact with instances, and the runtime that owned instances had no notion of any of them. Each got a bespoke integration, which the post describes as a careful dance that was powerful when it worked, but increasingly fragile and slow. Nobody made a bad decision at any step. Each integration was the cheapest correct thing to do given what already existed.",
+          "That is what makes this the general shape of accreted complexity rather than a Figma anecdote. When every subsystem defers to one central component, that component is the cheapest place to put each new exception, because adding it there requires changing nothing else. The cost does not show up in the component. It shows up in the seams, and in the end the integrations, not the core, were the fragile part.",
+          "The way this breaks in production is that the interaction between two features becomes a property of neither. A variable binding that behaves one way on a plain frame and another inside a nested variant is not a bug in variables or in variants, it is a bug in a dance step that only one engineer remembers. Fixes then get written as more bespoke logic, which is how the system keeps growing in the direction that hurts.",
+          "The framing in the post is worth borrowing. It credits the original design instead of treating the old system as a foil, and it names the real defect as the way the integrations multiplied rather than any single mistake. That is a more useful diagnosis than saying the code was bad, because it points at what to change: make the seams explicit and shared, instead of rewriting the core and growing new seams around it.",
+        ],
+        why: "A central runtime that every subsystem defers to is a sound design until the number of subsystems grows, and nothing in it warns you when it stops being sound. The signal is that new features are mostly integration work, and that bugs cluster where two features meet rather than inside either one.",
+        inPractice: "The same pattern turns up in a monolithic billing service that every product team adds a special case to, and in a build configuration file that has a flag per customer. In each, the first exception was cheap and the hundredth is where the incident happens.",
+        diagram: {
+          caption: "Each feature bolted its own integration onto a runtime that predated it",
+          columns: [
+            [
+              { id: "layout", label: "Layout engines", sub: "delegate on every instance", kind: "client" },
+            ],
+            [
+              { id: "iu", label: "Instance Updater", sub: "self-contained, from 2016", kind: "service" },
+            ],
+            [
+              { id: "al", label: "Auto layout", sub: "bespoke logic, 2019", kind: "data" },
+              { id: "var", label: "Variants", sub: "bespoke logic, 2020", kind: "data" },
+              { id: "props", label: "Properties", sub: "bespoke logic, 2022", kind: "data" },
+              { id: "vars", label: "Variables", sub: "bespoke logic, 2023", kind: "data" },
+            ],
+          ],
+          edges: [
+            { from: "layout", to: "iu", label: "delegate" },
+            { from: "iu", to: "al", label: "careful dance" },
+            { from: "iu", to: "var", label: "careful dance" },
+            { from: "iu", to: "props", label: "careful dance" },
+            { from: "iu", to: "vars", label: "careful dance" },
+          ],
+        },
+        check: {
+          prompt: "Where did the fragility of the old system mainly live?",
+          options: [
+            "In the integrations that each new feature added to the core",
+            "In the core algorithm that resolved properties on instances",
+            "In the storage format used to save instances inside files",
+            "In the rendering code that painted instances onto the canvas",
+          ],
+          correctIndex: 0,
+          explain:
+            "The core was designed sensibly for 2016. Each later feature needed a bespoke integration with it, and those seams, not the core itself, became fragile and slow.",
+        },
+        checks: [
+          {
+            prompt: "Why do exceptions collect in a component that everything defers to?",
+            options: [
+              "Adding one there is the cheapest change, touching nothing else",
+              "The component is the only place that has access to all the data",
+              "Exceptions are required there by the layout engines that call it",
+              "The component was written first, so reviewers trust its tests",
+            ],
+            correctIndex: 0,
+            explain:
+              "Each exception is cheap to add in the central place and expensive to add anywhere else, so the costs hide until they appear as fragile seams between features.",
+          },
+        ],
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "That Instance Updater was a self-contained runtime from a design that made sense in 2016, that layout engines delegated to it, and that features added in 2019, 2020, 2022 and 2023 each needed a careful dance of integration.",
+          },
+        ],
+      },
+      {
+        id: "mat-update-granularity",
+        title: "Why one edit could lock up the editor for seconds",
+        level: "advanced",
+        body: [
+          "The defect fits in one sentence of the post: the old system updated entire instances whenever anything changed. An instance can contain other instances, and those can contain more, so a design system with deeply nested components has a tree of instances several levels deep. Changing one property anywhere in that tree meant re-resolving a whole instance, which meant re-resolving the instances nested inside it, each of which did the same. The post calls the result a recursive cascade.",
+          "The unit of invalidation was the problem, not the speed of any individual step. If the change touches one property and the system redoes the whole instance, the work done is proportional to the size of the instance rather than to the size of the change. In a flat document that gap is small. In a nested design system it is the difference between touching a handful of nodes and touching thousands, and nobody can see from the edit which one they are about to get.",
+          "Variables made it worse. A single variable mode change, such as switching a file from light to dark, can reach every node that binds to a variable in that collection. In the old system that cascaded into instance updates and then into layout recalculation across thousands of nodes. The post also describes systems fighting over the same subtree, each invalidating the other's work, so the same region was recomputed repeatedly. The way this breaks in production is that cost grows with how connected the document is, not with how much the user changed.",
+          "What the user saw was the editor locking up. Swapping instances or changing properties would sometimes take seconds, which is long enough that the interaction stops feeling like direct manipulation. Perceived performance tracks the work done between input and the next screen update, so a system whose work scales with the invalidated set rather than the changed set feels fast on small files and unusable on the large design systems that matter most to the product.",
+        ],
+        why: "Granularity of invalidation sets the ceiling on responsiveness. Making each step faster only moves the constant, while recomputing less is what changes the shape of the cost, and that is why the fix was a different model of what gets invalidated rather than optimising the old one.",
+        inPractice: "The post reports that common operations in large design systems got up to 50% faster, and that variable mode changes, one of the most expensive cases, improved by 40-50% in large files in internal benchmarks. It gives no absolute timings, so those are relative improvements on Figma's own measurements.",
+        diagram: {
+          caption: "The unit of invalidation decides how much work one edit costs",
+          columns: [
+            [{ id: "edit", label: "One edit", sub: "a property or a variable mode", kind: "client" }],
+            [
+              { id: "whole", label: "Whole instance", sub: "everything re-resolved", kind: "service", alternative: true },
+              { id: "fine", label: "Only dependents", sub: "what read the changed data", kind: "service" },
+            ],
+            [
+              { id: "casc", label: "Recursive cascade", sub: "nested instances redone", kind: "data", alternative: true },
+              { id: "small", label: "Small update", sub: "work follows the change", kind: "data" },
+            ],
+            [{ id: "lock", label: "Editor locks up", sub: "seconds on large files", kind: "external", alternative: true }],
+          ],
+          edges: [
+            { from: "edit", to: "whole", label: "old system" },
+            { from: "edit", to: "fine", label: "new system" },
+            { from: "whole", to: "casc", label: "recursion" },
+            { from: "fine", to: "small", label: "bounded" },
+            { from: "casc", to: "lock", label: "plus layout" },
+          ],
+        },
+        check: {
+          prompt: "Why did a single variable mode change cascade so far?",
+          options: [
+            "It reached many bound nodes, each triggering whole-instance updates",
+            "It forced the file to be reloaded from storage before it applied",
+            "It was applied on the server and then synced back to each client",
+            "It rebuilt the document tree from scratch to keep ordering stable",
+          ],
+          correctIndex: 0,
+          explain:
+            "A mode change touches every node bound to the variable, and with whole-instance updates each of those became instance updates and layout recalculation across thousands of nodes.",
+        },
+        checks: [
+          {
+            prompt: "What does coarse invalidation make the cost proportional to?",
+            options: [
+              "The size of the invalidated unit, not the size of the change",
+              "The number of people editing the same file at the same time",
+              "The number of undo steps stored in the current editing session",
+              "The length of the delay between the input and its rendering",
+            ],
+            correctIndex: 0,
+            explain:
+              "Redoing a whole instance for a one-property edit means the work follows the instance, so the same edit costs very different amounts depending on how nested the document is.",
+          },
+          {
+            prompt: "What does the post give for how much faster operations became?",
+            options: [
+              "Relative figures only, with no absolute timings stated",
+              "Absolute timings in milliseconds for a set of benchmark files",
+              "A percentile latency table for swapping instances in the editor",
+              "Only a statement that the new system felt faster to testers",
+            ],
+            correctIndex: 0,
+            explain:
+              "The figures are up to 50% for common operations and 40-50% for variable mode changes in large files. No absolute timings are published, so none should be quoted.",
+          },
+        ],
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "That the old system updated entire instances whenever anything changed, that variable mode changes cascaded across thousands of nodes, that updates could take seconds and lock up the editor, and the 50% and 40-50% improvements.",
+          },
+        ],
+      },
+      {
+        id: "mat-generic-framework",
+        title: "What a framework that knows nothing about instances looks like",
+        level: "advanced",
+        body: [
+          "Materializer is the replacement, and its defining choice is what it leaves out. It is a generic system that operates on Figma's document tree, and it has no concept of a component instance. What it understands is a derived subtree: a subtree whose structure and properties are computed from other sources of truth. An instance is one example, because its children and properties are derived from a main component plus overrides. Nothing in the framework says so.",
+          "Feature code supplies a blueprint, a description of what the subtree should be. For an instance, the blueprint covers the inherited properties, the overrides that apply and which children exist. The framework then owns the mechanics that used to be tangled into every feature: in the post's words, it will track dependencies, invalidate stale data, and re-materialize only what is necessary. Feature authors say what the result should be and stop thinking about when to recompute it.",
+          "The division matters because it moves the hard part into one place that can be made correct once. Under the old model each feature carried its own idea of when something was stale, and the disagreements between those ideas were the fragile seams. With a single owner of dependency tracking, invalidation and ordering, a feature cannot get the staleness logic wrong by itself, because it does not contain any.",
+          "The test of whether the framework is really generic is whether it can host things that are not instances. The post gives two. Rich text nodes, synced with content in an external CMS, map blocks such as h1, p and img onto text or image nodes, and the post calls this the first net-new feature built directly on the new foundation. Slots were built by composing on top of the new architecture rather than introducing another bespoke system.",
+          "This is incremental computation, which a backend engineer already knows under other names. A materialised view maintains a derived table from base tables, a build system maintains outputs from sources, and a query planner decides which results can be reused. Each has the same split: the author states what the derived thing is, and the engine decides what to recompute when an input changes. Materializer applies that contract to a design document.",
+          "The way this breaks in production is the usual cost of any generic layer: the framework has to be right for every client at once. A bug in invalidation is no longer one feature's bug, and a blueprint that is expensive to evaluate is paid for on every re-materialisation. The post presents that trade as worth making, and the evidence offered is that new features were built by composing on the foundation, not by growing another special case.",
+        ],
+        why: "Keeping the framework ignorant of instances is what stops the old accretion from restarting. If it had a special case for instances, every later client would be tempted to ask for its own, and the framework would drift back toward Instance Updater with a nicer name.",
+        inPractice: "Rich text blocks syncing with an external CMS and slots are the two named clients beyond instances. The post says other Figma teams are also building on Materializer, which is the same claim stated about the future and not something it measures.",
+        diagram: {
+          caption: "Feature code says what the subtree is, and the framework decides when",
+          columns: [
+            [
+              { id: "inst", label: "Instances", sub: "blueprint: inherited, overrides", kind: "client" },
+              { id: "rich", label: "Rich text", sub: "blueprint: h1, p, img blocks", kind: "client" },
+              { id: "slots", label: "Slots", sub: "composed on the new base", kind: "client" },
+            ],
+            [{ id: "fw", label: "Materializer", sub: "knows no feature by name", kind: "service" }],
+            [
+              { id: "dep", label: "Dependency tracking", sub: "who read what", kind: "data" },
+              { id: "inv", label: "Invalidation", sub: "mark dependents dirty", kind: "data" },
+              { id: "re", label: "Re-materialise", sub: "only what is necessary", kind: "data" },
+            ],
+          ],
+          edges: [
+            { from: "inst", to: "fw", label: "blueprint" },
+            { from: "rich", to: "fw", label: "blueprint" },
+            { from: "slots", to: "fw", label: "blueprint" },
+            { from: "fw", to: "dep" },
+            { from: "fw", to: "inv" },
+            { from: "fw", to: "re" },
+          ],
+        },
+        check: {
+          prompt: "What does feature code supply to Materializer?",
+          options: [
+            "A blueprint describing what the derived subtree should be",
+            "A schedule saying when each subtree is to be recomputed",
+            "A hand-written list of every dependency the subtree has",
+            "A diff between the previous and the next form of the tree",
+          ],
+          correctIndex: 0,
+          explain:
+            "The blueprint states the result, for instance inherited properties, applicable overrides and which children exist. Dependency tracking, invalidation and re-materialisation belong to the framework.",
+        },
+        checks: [
+          {
+            prompt: "Why does the framework deliberately know nothing about instances?",
+            options: [
+              "So no client can pull instance-style special cases back into it",
+              "So that instances can be stored in a different file format",
+              "So the layout engines no longer need to understand instances",
+              "So rendering can run without waiting for the document tree",
+            ],
+            correctIndex: 0,
+            explain:
+              "A framework with a special case for instances would invite one for each later client and drift back into a bespoke runtime. Genericity is what keeps the contract narrow.",
+          },
+          {
+            prompt: "Which backend system has the same contract as a blueprint?",
+            options: [
+              "A materialised view, defined by a query over its base tables",
+              "A message queue, which holds work until a consumer is ready",
+              "A load balancer, which spreads requests over a set of servers",
+              "A write-ahead log, which records changes before applying them",
+            ],
+            correctIndex: 0,
+            explain:
+              "Both state what the derived thing is and leave the engine to decide what to recompute when an input changes. That split is what incremental computation systems share.",
+          },
+          {
+            prompt: "Which pair are named as clients beyond instances?",
+            options: [
+              "Rich text nodes synced to a CMS, and slots",
+              "Auto layout, and the constraint enforcers",
+              "Variables, and the variable resolvers",
+              "Comments, and the multiplayer cursors",
+            ],
+            correctIndex: 0,
+            explain:
+              "The post names rich text nodes, as the first net-new feature on the foundation, and slots, built by composing on top of it. Layout and variables are systems the orchestration layer coordinates, not Materializer clients.",
+          },
+        ],
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "The definition of a derived subtree, the blueprint for instances and rich text, the framework's duties to track dependencies, invalidate stale data and re-materialise only what is necessary, and rich text and slots as clients.",
+          },
+        ],
+      },
+      {
+        id: "mat-push-vs-pull",
+        title: "Why push invalidation beat the pull model everyone knows",
+        level: "advanced",
+        body: [
+          "The post is explicit about the design it did not choose. Pull-based invalidation checks whether something is stale at the moment it is read. It is the familiar model, and the post compares it to React, where a value is recomputed from its inputs when it is needed. It is attractive because nothing has to be tracked ahead of time: the reader decides, at the point of use, whether what it holds is still good.",
+          "It loses here because of the shape of the data. Cross-tree references mean a node can depend on something far from it in the document, and deep dependencies mean the chain from a source of truth to a derived node can be long. If staleness is checked on read, each read has to walk that chain to find out whether anything upstream moved, and when something did, rebuild large parts of it. The post says this forces rebuilding large parts of the dependency chain on every read.",
+          "So Materializer pushes. It keeps an explicit dependency graph, and when a source changes, its dependents are marked dirty and recomputed later. The work is moved from the read, which happens constantly and in the interactive path, to the write, which happens once per change. A read of an up-to-date derived subtree is then just a read. The cost of an edit is the size of the dirty set, which is the granularity argument from the previous topic seen from the other side.",
+          "The harder question is how the graph gets built, and the post's answer is the part most worth copying. Developers do not declare dependencies by hand; the system learns them as it runs. When a node reads data while it is being materialised, that read is recorded as a relationship, so the dependency edges are exactly the reads that actually happened.",
+          "What that buys is the removal of a whole category of mistake. A hand-written dependency list is wrong the day someone adds a read and forgets the declaration, and the symptom is a derived node that silently fails to update. Recorded reads cannot go stale in that way, because they are produced by the code that does the reading. Build systems that discover dependencies as a build runs, rather than trusting a static manifest, make the same bet for the same reason.",
+          "It has costs, and the post admits one. The system has to store what it learned, and those dependency caches improved interactive performance but carried potential costs in file load time and memory usage. There is also a risk that follows from the mechanism, which the post does not discuss and which is therefore analysis rather than reporting: a dependency is whatever was read, so a blueprint that reads more than it needs will be invalidated more often than it should.",
+          "This is the same trade a database makes between maintaining a materialised view eagerly and recomputing a query on every read. Eager maintenance wins when reads are frequent, derivations are expensive and the graph of inputs is deep, which describes an editor redrawing at interactive rates. It is not a verdict on pull in general. A pull model is simpler, and where dependency chains are short and cheap it remains the better choice.",
+        ],
+        why: "The decision turns on where the cost lands. Pull puts it on every read and push puts it on every write, so the right answer depends on how often each happens and how long the dependency chains are. For an editor with cross-tree references and deep chains, pushing the cost to the rare event was the sound choice.",
+        inPractice: "A build tool that records which files a compiler actually opened, instead of relying on a declared list, is the closest everyday cousin of Figma's learn-by-running approach. The tracking removes the forgotten-declaration bug and replaces it with an inferred graph that has to be stored and trusted.",
+        diagram: {
+          caption: "Push marks dependents dirty when a source changes, pull rechecks on every read",
+          columns: [
+            [{ id: "src", label: "Source changes", sub: "main component or variable", kind: "client" }],
+            [
+              { id: "pull", label: "Pull on read", sub: "check staleness each read", kind: "service", alternative: true },
+              { id: "graph", label: "Dependency graph", sub: "learned from reads", kind: "data" },
+            ],
+            [
+              { id: "walk", label: "Rebuild the chain", sub: "cross-tree, deep, per read", kind: "external", alternative: true },
+              { id: "dirty", label: "Mark dependents", sub: "dirty, recompute later", kind: "service" },
+            ],
+          ],
+          edges: [
+            { from: "src", to: "pull", label: "rejected" },
+            { from: "src", to: "graph", label: "chosen" },
+            { from: "pull", to: "walk", label: "every read" },
+            { from: "graph", to: "dirty", label: "once per edit" },
+          ],
+        },
+        check: {
+          prompt: "Why did pull-based invalidation lose for Figma's document tree?",
+          options: [
+            "Cross-tree references and deep chains force large rebuilds on reads",
+            "Reads could not be made atomic with respect to concurrent edits",
+            "Pull needs every dependency to be declared by hand in advance",
+            "The model cannot represent a node that has several parents",
+          ],
+          correctIndex: 0,
+          explain:
+            "Checking staleness on read means walking and often rebuilding a long dependency chain each time. Push does that work once per change, outside the interactive read path.",
+        },
+        checks: [
+          {
+            prompt: "How does Materializer learn what a derived node depends on?",
+            options: [
+              "It records the reads a node makes while it is being materialised",
+              "It parses each blueprint ahead of time for the properties it names",
+              "It asks the feature authors to list the sources in a manifest",
+              "It infers the edges from the parent and child links in the tree",
+            ],
+            correctIndex: 0,
+            explain:
+              "Relationships are captured as nodes read data during materialisation, so the graph consists of the reads that actually occurred and cannot drift from the code doing them.",
+          },
+          {
+            prompt: "Which cost of the new approach does the post admit?",
+            options: [
+              "Dependency caches that could raise file load time and memory use",
+              "A permanent loss of the ability to open older design files",
+              "A requirement that every edit be applied on a server first",
+              "A fixed delay added before any change becomes visible",
+            ],
+            correctIndex: 0,
+            explain:
+              "The caches improved interactive performance but carried potential costs in load time and memory, which the post says are monitored and optimised and not claimed to be gone.",
+          },
+        ],
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "That pull-based invalidation was rejected and compared to React, that push with an explicit dependency graph was chosen, that dependencies are learned as nodes read data, and that dependency caches carry load time and memory costs.",
+          },
+        ],
+      },
+      {
+        id: "mat-orchestration",
+        title: "Making the order of systems explicit exposed the loops",
+        level: "advanced",
+        body: [
+          "Instances were only part of the problem. Layout engines, variable resolvers and constraint enforcers each had their own idea of when to run, and they scheduled themselves ad hoc. Nothing in the runtime said that variables resolve before layout, or that constraints apply after, so the order was whatever the calls happened to produce on that edit. The fix was a shared runtime orchestration layer that unifies them under one schedule.",
+          "Running the systems in a predictable order made a hidden problem visible: back-dirties. A back-dirty is when a later system invalidates work an earlier system already did, forcing the earlier one to run again. A layout pass that changes a size which a constraint depends on is a plausible example of the kind, though the post does not give one. The way this breaks in production is that two systems keep invalidating each other, which is the fighting over a subtree the post describes.",
+          "Order was the diagnostic. While scheduling was ad hoc, a back-dirty looked like ordinary extra work, a recompute that happened sometimes for no clear reason. Once there was a fixed order, a later system dirtying an earlier one was a visible event that went against the flow, and each one could be counted and examined as a unit instead of being lost in the noise.",
+          "Making them explicit is what allowed the team to reduce them. The post says it helped eliminate many of them and moved the flow closer to one-directional, and that wording matters: reduced, not eliminated. The post also claims that the rebuild eliminated entire classes of subtle bugs and that systems no longer fight over the same subtree. Those are the authors' claims, and the post does not attach a measurement to either.",
+        ],
+        why: "A feedback loop between systems is a correctness and a performance problem at once, and it cannot be fixed while it is invisible. Imposing an order turns each loop into a counted exception that can be argued about, which is why explicit scheduling came before removing any of them.",
+        inPractice: "A build system that detects a dependency cycle between targets is doing the same thing at a smaller scale: a fixed evaluation order turns a loop from a slow build that sometimes converges into a named error that someone has to resolve.",
+        diagram: {
+          caption: "A fixed order makes the later system dirtying the earlier one visible",
+          columns: [
+            [
+              { id: "adhoc", label: "Ad hoc scheduling", sub: "each system picks its moment", kind: "service", alternative: true },
+              { id: "orch", label: "Orchestration", sub: "one shared runtime layer", kind: "service" },
+            ],
+            [
+              { id: "vr", label: "Variable resolvers", sub: "earlier in the order", kind: "data" },
+              { id: "le", label: "Layout engines", sub: "run after variables", kind: "data" },
+              { id: "ce", label: "Constraint systems", sub: "run after layout", kind: "data" },
+            ],
+            [{ id: "bd", label: "Back-dirty", sub: "later system forces a re-run", kind: "external", alternative: true }],
+          ],
+          edges: [
+            { from: "adhoc", to: "le", label: "hidden loops" },
+            { from: "orch", to: "vr", label: "ordered" },
+            { from: "vr", to: "le" },
+            { from: "le", to: "ce" },
+            { from: "ce", to: "bd", label: "reduced, not gone" },
+          ],
+        },
+        check: {
+          prompt: "What is a back-dirty?",
+          options: [
+            "A later system invalidating work that an earlier one already did",
+            "A change that is rolled back after it has been applied to a file",
+            "A stale cache entry that is served after its source has changed",
+            "An edit that is queued while a slower update is still running",
+          ],
+          correctIndex: 0,
+          explain:
+            "It forces the earlier system to run again, so the data flows backwards against the intended order. With a predictable order these become visible and can be reduced.",
+        },
+        checks: [
+          {
+            prompt: "What does the post say happened to back-dirties?",
+            options: [
+              "Many were eliminated and the flow moved closer to one-directional",
+              "All were eliminated, and the flow is now strictly one-directional",
+              "They were kept, but each is now logged for later analysis",
+              "They were replaced by a lock that stops any system re-running",
+            ],
+            correctIndex: 0,
+            explain:
+              "The wording is helped us eliminate many of them and closer to one-directional. That is a reduction, and describing it as complete would overstate what the post says.",
+          },
+        ],
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "That layout engines, variable resolvers and constraint enforcers previously scheduled themselves ad hoc, that a shared orchestration layer exposed back-dirties, and that making them explicit eliminated many and moved the flow closer to one-directional.",
+          },
+        ],
+      },
+      {
+        id: "mat-shadow-verification",
+        title: "Replacing a load-bearing system without breaking millions of files",
+        level: "intermediate",
+        body: [
+          "The risk was stated plainly in the post: small behavioural differences could disrupt critical workflows across millions of files. Porting the behaviour introduced subtle differences in execution order, and many of them only surfaced in edge cases that were not yet covered by unit tests. Unit tests describe the cases someone already thought of, and an inherited system has nine years of behaviour that nobody wrote down, so the tests were the wrong instrument for the question being asked.",
+          "The instrument they used was the old system itself. The old and new runtimes ran in parallel for months, side by side across hundreds of thousands of real production files, comparing three things: the data models they produced, the rendered output, and performance. Real files supply the edge cases that nobody would have invented, and a comparison against the old runtime needs no specification of what the right answer is, only agreement with the system whose behaviour users already depend on.",
+          "Rollout was gradual and gated on both axes: only once the systems matched across correctness and performance did it proceed. The cost the post admits is the dependency caches, which improved interactive performance but carried potential costs in file load time and memory usage, monitored and optimised and not claimed eliminated. The way this approach breaks in production is by agreeing on files that do not exercise the difference, so its strength is the diversity of the sample, and the post's own figure is hundreds of thousands of files.",
+        ],
+        why: "Replacing a system whose behaviour is the specification is a comparison problem, not a testing problem. Running both and diffing outputs on real inputs finds the differences nobody would have thought to assert, and requiring a match on performance as well as correctness stops a faster-looking rewrite from regressing load time unnoticed.",
+        inPractice: "Database teams call this shadow traffic or dual running, and query engines do the same by running a new planner alongside the old one and comparing results. The post describes it for a client-side runtime, comparing data models and rendered output instead of query results.",
+        diagram: {
+          caption: "Both runtimes run on real files, and rollout waits for a match",
+          columns: [
+            [{ id: "files", label: "Production files", sub: "hundreds of thousands", kind: "data" }],
+            [
+              { id: "old", label: "Old runtime", sub: "Instance Updater", kind: "service", alternative: true },
+              { id: "new", label: "New runtime", sub: "Materializer", kind: "service" },
+            ],
+            [{ id: "cmp", label: "Compare", sub: "models, output, performance", kind: "queue" }],
+            [{ id: "roll", label: "Gradual rollout", sub: "only once they match", kind: "external" }],
+          ],
+          edges: [
+            { from: "files", to: "old", label: "same input" },
+            { from: "files", to: "new", label: "same input" },
+            { from: "old", to: "cmp" },
+            { from: "new", to: "cmp" },
+            { from: "cmp", to: "roll", label: "matched on both" },
+          ],
+        },
+        check: {
+          prompt: "What were the two runtimes compared on during the parallel run?",
+          options: [
+            "Data models, rendered output and performance metrics",
+            "Source size, build time and the count of lines changed",
+            "Test coverage, crash reports and the volume of user tickets",
+            "Memory use, network traffic and the size of saved files",
+          ],
+          correctIndex: 0,
+          explain:
+            "The post names data models, rendered output and performance, and says rollout began only once the systems matched across correctness and performance.",
+        },
+        sources: [
+          {
+            label: "Figma, How we rebuilt the foundations of component instances",
+            url: "https://www.figma.com/blog/how-we-rebuilt-the-foundations-of-component-instances/",
+            supports:
+              "That both runtimes ran in parallel for months across hundreds of thousands of production files, comparing data models, rendered output and performance, that rollout was gradual, and that dependency caches carried load time and memory costs.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "meta-ai-storage",
+    title: "Meta: the storage layer that must not stall a GPU",
+    summary:
+      "Why storage became the constraint on a synchronised GPU fleet, how Meta flattened its metadata path, removed the proxy, went regional and tiered its caches, and what the post leaves unsolved and unmeasured.",
+    track: "dissection",
+    subject: {
+      title: "Meta's AI Storage Blueprint at Scale",
+      url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+      publisher: "Meta",
+      published: "2026-07-01",
+      note: "The architecture is described clearly, down to the layers that were removed and the calls that replaced them, which makes it unusually easy to redraw. The headline claim, a stack capable of serving AI workloads without causing GPU stalls, arrives with no measured number beside it, so the design is credible and the result is asserted.",
+    },
+    topics: [
+      {
+        id: "mas-gpu-stall",
+        title: "Why one slow read can idle a whole training fleet",
+        level: "advanced",
+        body: [
+          "Meta opens with a comparison of growth rates rather than a feature. AI compute performance has roughly tripled every two years, the post says, while storage and interconnect growth has been more modest, and the gap between frontier model releases has fallen from months to weeks. Those trends meet at the GPUs, which are the expensive part of the cluster, so anything that makes them wait is the most expensive inefficiency in it. The post names storage bottlenecks as one of the primary contributors to GPU stalls, which is a claim about where idle accelerator time comes from, not a claim that storage is slow in general.",
+          "A stall is worse than it sounds because of synchronisation. A training run has hundreds of thousands of GPUs iterating over the data for multiple epochs and synchronising periodically, so a step finishes when its slowest participant finishes. One GPU whose read takes longer than its peers' holds all of them at the barrier. This is the tail-at-scale argument, covered in its own card, applied to a workload where the fan-out is the whole fleet: with enough readers, a read that is rarely slow is slow somewhere in nearly every step.",
+          "So the figure of merit is not average throughput. A storage system with a superb mean and an occasional slow read looks excellent on a dashboard and stalls every step. What predicts idle time is the latency of the slowest read in each synchronised step, a high percentile taken across the fleet. The dataloader's defence is prefetch: while the GPUs compute on the current batch, it fetches the next, so a read becomes a stall only if it outlasts the compute step it hides behind. Prefetch turns a latency problem into a slack problem, and the slack is finite.",
+          "The way this breaks in production is that prefetch hides ordinary variation and nothing larger. A read slower than the compute step, or a burst that slows everyone's reads at once, exceeds the slack, and the job idles while the hourly bill continues. That is why the rest of the post is about making the slow case rare and bounded, not about making the typical case faster.",
+        ],
+        why: "Average throughput is the number storage teams are practised at optimising, and it is the wrong one here. Because a synchronous step waits for its slowest reader, the tail predicts GPU idle time, and a system tuned for the mean can meet its throughput target while stalling every step.",
+        inPractice:
+          "The post gives no figure for how much GPU time stalls actually cost, so the size of the prize is asserted rather than measured. In PyTorch the prefetch depth is a dataloader setting, prefetch_factor, and that single number is how much slack each read gets before it turns into a stall.",
+        diagram: {
+          caption: "A synchronised step runs at the speed of its slowest read",
+          columns: [
+            [{ id: "step", label: "Training step", sub: "every GPU waits for all", kind: "client" }],
+            [
+              { id: "fast", label: "GPU reads fast", sub: "data is ready in time", kind: "data" },
+              { id: "slow", label: "One slow read", sub: "outlasts the compute step", kind: "data", alternative: true },
+            ],
+            [
+              { id: "pre", label: "Prefetch", sub: "next batch fetched in compute", kind: "service" },
+              { id: "stall", label: "Barrier stall", sub: "every GPU sits idle", kind: "external", alternative: true },
+            ],
+          ],
+          edges: [
+            { from: "step", to: "fast", label: "usual case" },
+            { from: "step", to: "slow", label: "rare, but fleet wide" },
+            { from: "fast", to: "pre", label: "hidden behind compute" },
+            { from: "slow", to: "stall", label: "slack is used up" },
+          ],
+        },
+        check: {
+          prompt: "Why does one slow reader matter so much in synchronous training?",
+          options: [
+            "The step ends only when the slowest GPU has its data and syncs",
+            "A late read corrupts the gradients the other GPUs have computed",
+            "Each GPU re-reads whatever a slower neighbour has failed to fetch",
+            "The scheduler restarts any job that records one late storage read",
+          ],
+          correctIndex: 0,
+          explain:
+            "Participants synchronise periodically, so the step cannot complete until every one of them has what it needs. A single late read therefore holds hundreds of thousands of GPUs at the barrier, which is why the tail rather than the mean sets idle time.",
+        },
+        checks: [
+          {
+            prompt: "Which metric predicts GPU idle time better than average throughput?",
+            options: [
+              "The latency of the slowest read in each step, a tail percentile",
+              "The mean read latency averaged over every GPU in the fleet",
+              "The total bytes per second the storage cluster can deliver",
+              "The cache hit rate measured across one complete training epoch",
+            ],
+            correctIndex: 0,
+            explain:
+              "A synchronised step waits for its slowest reader, so what matters is the high end of the latency distribution across the fleet. A system can have an excellent mean and still stall every step on its worst read.",
+          },
+          {
+            prompt: "What does a dataloader's prefetch actually hide?",
+            options: [
+              "Read latency, up to the length of the compute step it overlaps",
+              "Any storage slowness at all, since the next batch is queued early",
+              "Only metadata lookups, because the data reads are never slow",
+              "Network congestion, because prefetched reads use a reserved path",
+            ],
+            correctIndex: 0,
+            explain:
+              "Fetching the next batch during compute gives each read the length of that step as slack. Variation inside the slack is invisible, and anything beyond it is a stall, which is why prefetch alone cannot protect against a genuinely slow or congested system.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "That compute performance has roughly tripled every two years against more modest storage growth, that storage is one of the primary contributors to GPU stalls, and that one GPU's IO stall delays the synchronised fleet.",
+          },
+        ],
+      },
+      {
+        id: "mas-metadata-path",
+        title: "Three layers of metadata, each reasonable, together a stall",
+        level: "advanced",
+        body: [
+          "Before the redesign, reading an object meant working out where its bytes lived by asking three separate services in turn. The getObject path did metadata lookups across the namelayer, the volumeslayer and the containerlayer, and the result of that walk was a set of (blockId, offset, size) tuples saying which blocks held the requested range. Only then did the API server fetch the data. Each of those layers kept its own stateful metadata store, so one read touched three stores in sequence, each with its own latency, its own load and its own failure behaviour.",
+          "The lesson is accumulated indirection. Each layer was a sensible answer to a question when it was added: names map to containers, containers to volumes, volumes to blocks. Nobody designed a three hop lookup; it is what three reasonable abstractions add up to when a client finally pays for all of them in one request. Sequential dependence is what makes it expensive, because the second lookup cannot begin until the first returns, so the latencies add instead of overlapping.",
+          "The post adds the detail that makes this bad for training: some of those lookups crossed regions. A round trip between regions is bounded below by distance, and the post reports that lookup latencies could reach hundreds of milliseconds. For a general object store answering a web request that is merely slow. For a dataloader whose reads must finish inside one compute step, a lookup that long is a stall in itself, before a single data byte has moved.",
+          "The fix was to collapse the three layers into one flat metadata schema on ZippyDB, giving what the post calls an O(1) lookup from a path to a storage address. One key resolves to the block locations directly, with no walk through intermediate layers. A separate cache of read plans, described as similar to memcache, sits in front and gives 1-2 ms access to metadata. A read plan is the resolved answer to where a given range lives, so a repeat read of the same data skips even the single lookup.",
+          "Flattening is not free, and the post does not dwell on the cost. A flat record holds the storage address directly, so anything that relocates data has to keep that record current. The way this breaks in production is a stale read plan: a cached plan that points at a block which has since moved sends a client to the wrong place, so the cache needs an invalidation or retry story. The post does not describe one, and I am inferring the risk from the design, not reporting something it says.",
+        ],
+        why: "Every extra metadata hop is a serial dependency, so latencies add and each hop brings its own tail. Removing hops, not tuning them, is what makes the lookup both fast and predictable, and a flat lookup also gives the cache a single clean thing to store.",
+        inPractice:
+          "The post's concrete instance is ZippyDB as the one store behind an O(1) lookup, with a memcache-like read plan cache at 1-2 ms. Both are Meta's reported figures without a distribution, so they read as typical numbers and not tail ones, which matters given the previous topic.",
+        diagram: {
+          caption: "Three serial lookups become one keyed lookup and a cache",
+          columns: [
+            [{ id: "read", label: "getObject", sub: "path in, bytes out", kind: "client" }],
+            [
+              { id: "nl", label: "namelayer", sub: "own stateful store", kind: "service", alternative: true },
+              { id: "vl", label: "volumeslayer", sub: "own stateful store", kind: "service", alternative: true },
+              { id: "cl", label: "containerlayer", sub: "own stateful store", kind: "service", alternative: true },
+            ],
+            [
+              { id: "flat", label: "Flat schema", sub: "ZippyDB, O(1) by path", kind: "data" },
+              { id: "plan", label: "Read plan cache", sub: "memcache-like, 1-2 ms", kind: "data" },
+            ],
+            [{ id: "addr", label: "Storage address", sub: "blockId, offset, size", kind: "external" }],
+          ],
+          edges: [
+            { from: "read", to: "nl", label: "old: hop one" },
+            { from: "nl", to: "vl", label: "hop two" },
+            { from: "vl", to: "cl", label: "hop three, maybe remote" },
+            { from: "read", to: "plan", label: "new: repeat reads" },
+            { from: "plan", to: "flat", label: "on a miss" },
+            { from: "flat", to: "addr", label: "constant time" },
+          ],
+        },
+        check: {
+          prompt: "Why did three metadata layers cost so much latency on one read?",
+          options: [
+            "Each lookup waited on the one before it, so the delays added up",
+            "Each layer re-verified the data checksum before passing it along",
+            "The layers shared one store, which serialised all of the writes",
+            "Each layer fetched the data itself and discarded all but one copy",
+          ],
+          correctIndex: 0,
+          explain:
+            "The second lookup needed the answer to the first, so nothing overlapped, and some hops crossed regions. The post reports that the total could reach hundreds of milliseconds, which on its own outlasts a compute step.",
+        },
+        checks: [
+          {
+            prompt: "What does a flat schema keyed by path give that layers did not?",
+            options: [
+              "A single constant-time lookup from path to storage address",
+              "A guarantee that no cached metadata can ever be out of date",
+              "Automatic replication of the metadata into every AI region",
+              "Removal of the need for any cache in front of the metadata",
+            ],
+            correctIndex: 0,
+            explain:
+              "One key resolves directly to block locations, so the walk disappears. The post still adds a read plan cache for repeat reads, and a flat record makes staleness something the design has to manage, not something it removes.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "The three-layer getObject path with separate stateful stores, hundreds of milliseconds from cross-region lookups, the flat ZippyDB schema with O(1) lookup, and the memcache-like read plan cache at 1-2 ms.",
+          },
+        ],
+      },
+      {
+        id: "mas-remove-the-proxy",
+        title: "Deleting the proxy, and what the client now owns",
+        level: "advanced",
+        body: [
+          "In the old design the API server sat in the data path. It resolved the metadata and then proxied the bytes, so every byte a GPU host read passed through a server that was neither the client nor the storage node. A proxy like that costs three things. It adds a network hop, and so latency, to every read. It needs hardware sized for the full read bandwidth of everything behind it. And it draws power, which the post singles out: datacentres are increasingly power constrained, and that was part of why the proxy went.",
+          "The replacement is a fat client. The SDK linked into the training job embeds the Tectonic BlockClient and streams bytes directly from the storage servers. The flow has two steps, and it is worth stating exactly. The SDK calls getReadPlan(path). The API server does a constant-time lookup per chunk and returns a ReadPlanResult. The SDK then reads the blocks itself, straight from Tectonic. The API server stays on the control path and is out of the data path.",
+          "That split is the transferable idea: a thin control plane that answers where, and a data plane that moves bytes with nobody in between. The control plane now handles small requests whose size does not grow with the data, so it scales with the number of reads and not with the number of bytes. The bytes flow over as many parallel paths as there are clients and storage servers, with no shared forwarding tier to saturate.",
+          "What you give up is everything the proxy was doing on the client's behalf, and the post is quiet about that list. A proxy is a place to enforce quotas, retry against another replica, throttle a misbehaving tenant and change protocols without touching clients. Delete it and each of those moves into the client, so it ships with the SDK, upgrades with the training job, and can only be fixed by getting a new version into running jobs. Hedged reads and concurrency control, in a later topic, are exactly such policies now living client side.",
+          "The post says the design adds zero overhead on top of Tectonic. That is a claim with no measurement beside it, and it deserves a careful reading. Presumably it means no overhead on the data path, since the plan lookup is still a round trip before the first byte, and the read plan cache from the previous topic is what keeps that round trip cheap. Read it as an architectural statement that no extra hop was added, not as a benchmark result.",
+          "The way this breaks in production is the fat client's blast radius. A bug in the SDK is a bug inside every training job at once, and a retry policy that is too eager, multiplied by hundreds of thousands of clients with no proxy to absorb it, is an overload the clients inflict on the storage servers themselves. Those are inferences from the architecture and not incidents the post reports, but they are the standard price of moving logic to the edge.",
+        ],
+        why: "Removing the proxy trades a shared bottleneck for distributed responsibility. Latency, hardware and power all fall, but policy that used to live in one place now lives in every client, and a fleet this large will find every weakness in that policy at the same moment.",
+        inPractice:
+          "The names to look for are in the post: getReadPlan(path) on the control path, a ReadPlanResult back, and then BlockClient reads straight from Tectonic. The power argument is stated qualitatively, as datacentres being increasingly power constrained rather than space constrained, with no wattage attached.",
+        diagram: {
+          caption: "The API server answers where, and the client moves the bytes",
+          columns: [
+            [{ id: "sdk", label: "Training job", sub: "fat SDK with BlockClient", kind: "client" }],
+            [
+              { id: "api", label: "API server", sub: "getReadPlan, O(1) per chunk", kind: "service" },
+              { id: "proxy", label: "Data plane proxy", sub: "forwarded every byte", kind: "service", alternative: true },
+            ],
+            [{ id: "tect", label: "Tectonic servers", sub: "blocks on flash and HDD", kind: "data" }],
+          ],
+          edges: [
+            { from: "sdk", to: "api", label: "1: ask for a plan" },
+            { from: "sdk", to: "tect", label: "2: read blocks directly" },
+            { from: "sdk", to: "proxy", label: "old: bytes via proxy" },
+            { from: "proxy", to: "tect", label: "extra hop and power" },
+          ],
+        },
+        check: {
+          prompt: "In the new read flow, what does the API server return to the SDK?",
+          options: [
+            "A ReadPlanResult, after a constant-time lookup for each chunk",
+            "The requested bytes, streamed back after it fetches the blocks",
+            "A lease on a storage server that the SDK must hold while reading",
+            "A signed URL for each object, valid for a short fixed period",
+          ],
+          correctIndex: 0,
+          explain:
+            "The API server answers where, and the SDK then reads the blocks itself straight from Tectonic. Returning bytes would put the server back in the data path, which is exactly what the redesign removed.",
+        },
+        checks: [
+          {
+            prompt: "Which cost of a data plane proxy does the post call out specifically?",
+            options: [
+              "Power, since datacentres are increasingly power constrained",
+              "Licence fees, since the proxy tier ran on commercial software",
+              "Security risk, since the proxy held credentials for every tenant",
+              "Cooling, since the proxy hardware ran hotter than the storage",
+            ],
+            correctIndex: 0,
+            explain:
+              "Alongside latency and the hardware itself, the post ties the removal partly to power, noting that datacentres are increasingly power constrained rather than space constrained. It gives the argument qualitatively and attaches no wattage to it.",
+          },
+          {
+            prompt: "What moves into the client when the proxy is deleted?",
+            options: [
+              "Policy the proxy applied for it, such as retries and throttling",
+              "The metadata store, which each client now keeps its own copy of",
+              "The erasure coding, which the client must now compute on reads",
+              "The cache of read plans, which clients now reconcile among peers",
+            ],
+            correctIndex: 0,
+            explain:
+              "A proxy is a convenient place to enforce limits and retry elsewhere. Without one, those behaviours ship inside the SDK, which is why they are only as current as the version running in each training job.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "The fat client SDK embedding the Tectonic BlockClient, the getReadPlan and ReadPlanResult flow, the zero overhead claim, and datacentres being increasingly power constrained.",
+          },
+        ],
+      },
+      {
+        id: "mas-regional-tradeoff",
+        title: "Global replication by default no longer holds",
+        level: "advanced",
+        body: [
+          "Underneath the caching and metadata work sits a reversal the post states plainly: global replication by default no longer holds. The AI workload cuts against it. GPUs are increasingly geo-distributed, while training needs its data colocated with the GPUs for performance, so the post builds a regional BLOB-storage stack beside the GPUs in every AI region, with availability and durability now regional properties of that stack. The spinning-disk fabric behind it is still described as global and as the ultimate source of truth.",
+          "Colocation wins because the alternative is distance on the hot path. A read that crosses a region pays a round trip that no cache tuning can shorten, and the post's research-velocity goal makes the cost concrete: steps in a researcher's workflow can take hours, and the aim is to iterate in minutes and not hours. What is traded away is the guarantee. The way this breaks in production is a regional loss taking out the warm copy of a dataset, leaving the job to wait for a refill, and the post does not say how quickly a region's data is rebuilt.",
+          "The post is open about the price on two fronts. For large jobs it accepts that researchers copy snapshots of their datasets next to the GPUs before starting, which is deliberate duplication paid in storage and transfer time. For the smaller majority of jobs it says the researchers are willing to trade off occasional performance degradation for iteration speed, so a modest job takes the odd slow read instead of waiting for a copy. That is a sensible trade, honestly stated, and it is a trade: durability by default has become durability by region, and speed has been bought with it.",
+        ],
+        why: "Durability and locality pull in opposite directions, and a default that favours one is wrong for the workload that needs the other. Naming what was given up, the global guarantee for the hot path, is what separates a considered reversal from a quiet regression.",
+        inPractice:
+          "The post names two accepted costs. Large jobs still get dataset snapshots copied next to the GPUs, which it treats as the best-performing approach for long runs, and the smaller majority accepts occasional slow reads. It reports no measured effect for either choice.",
+        diagram: {
+          caption: "Data moves next to the GPUs, and the guarantee follows it",
+          columns: [
+            [{ id: "gpu", label: "GPUs in a region", sub: "need data nearby", kind: "client" }],
+            [
+              { id: "reg", label: "Regional stack", sub: "colocated BLOB storage", kind: "data" },
+              { id: "far", label: "Cross-region reads", sub: "round trip on hot path", kind: "external", alternative: true },
+            ],
+            [{ id: "glob", label: "Global HDD fabric", sub: "ultimate source of truth", kind: "data" }],
+          ],
+          edges: [
+            { from: "gpu", to: "reg", label: "reads stay local" },
+            { from: "gpu", to: "far", label: "rejected default" },
+            { from: "reg", to: "glob", label: "hydrated from" },
+            { from: "far", to: "glob", label: "global replication" },
+          ],
+        },
+        check: {
+          prompt: "What does the post say about availability and durability now?",
+          options: [
+            "They are regional, since global-by-default replication no longer holds",
+            "They are unchanged, because every dataset still replicates worldwide",
+            "They are per job, since each researcher chooses a replica count",
+            "They are dropped, because training data can always be regenerated",
+          ],
+          correctIndex: 0,
+          explain:
+            "Placing a stack beside the GPUs in each AI region makes that stack the unit of availability and durability. The post presents this as a deliberate departure from global replication by default, in exchange for locality.",
+        },
+        checks: [
+          {
+            prompt: "How do the large jobs and the smaller majority differ in the post?",
+            options: [
+              "Large jobs copy datasets next to GPUs, the rest accept slow reads",
+              "Large jobs accept slow reads, the rest copy datasets to the GPUs",
+              "Large jobs use the global fabric, the rest use only the regional one",
+              "Large jobs are cached in memory, the rest are read from the disks",
+            ],
+            correctIndex: 0,
+            explain:
+              "Copying a snapshot before the job starts is the best-performing option for long runs and is still accepted there. Most jobs are much smaller, and their owners would take occasional performance degradation to iterate faster.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "That global-by-default replication no longer holds, the regional colocated stack, steps that can take hours against a goal of minutes, and the accepted trade of occasional performance degradation for iteration speed.",
+          },
+        ],
+      },
+      {
+        id: "mas-tiered-cache",
+        title: "A CPU's memory hierarchy, rebuilt across a datacentre",
+        level: "intermediate",
+        body: [
+          "The cache hierarchy is a processor's, rebuilt over a network. A CPU keeps the hottest data in a small fast cache, a larger slower one behind it, and main memory behind that. The post lays out the same shape. L1 and L2 are GPU host memory and flash, close to the accelerators. L3 is the regional flash-backed BLOB-storage fabric. Spinning disks remain, in the post's words, the ultimate source of truth. Each step down is larger, cheaper per byte and slower, and each exists because the one below it cannot keep up with the GPUs.",
+          "The near tier is the interesting one because its capacity is free. GPU hosts have memory the training job does not use, and the post turns that spare capacity into a distributed data cache, reusing components from Meta's Owl subsystem. Owl peers are built into the client SDK and all access goes through it, so a host asks its peers before it asks the fabric. The post reports an average cache hit rate of 80%. That is an average, and the first topic established that the average is not the number GPUs wait on.",
+          "The middle tier is where prediction happens. An explicit prefetch() API in the SDK lets a job say what it will read next. The system then hydrates data for the next few minutes from remote storage into the regional L3 cache and prewarms the metadata alongside it. Training suits this unusually well: the job is iterating over a known dataset, so the cache can be filled ahead of demand instead of reacting to misses, and a miss that never reaches the GPU never becomes a stall.",
+          "Eviction is the third mechanism. The post says it supports policies including TTL and LRU, that they are capacity and quota aware, and that they are meant to hold data long enough for reuse across epochs. Time to live bounds how long cold data occupies space, and least recently used drops what has not been touched. A naive LRU can do badly on a job that re-reads a dataset larger than the cache once per epoch, because each item is displaced just before it is needed again, so holding data for reuse is a tuning target in its own right.",
+          "Quota awareness exists because the tenants are not equal. Tectonic is multi-tenant, and a cache shared by a very large training run and a small experiment is a place where the large job's working set can evict everyone else's. A quota-aware policy treats each tenant's share as a boundary, so a big job cannot flush a neighbour's hot data simply by being big. The way this breaks in production is the absence of that boundary: one tenant scans a dataset, evicts the others, and turns their next reads into misses and their next steps into stalls.",
+          "Put together, a read has a short list of places to be satisfied. Peer memory or local flash first, then the regional fabric already hydrated by prefetch, then the disks. The design bets that by the time a read would reach the disks, prefetch has long since moved the data up, so the disks act as the source of truth and not as a serving tier. That is why both the hit rate and the prefetch matter: the first measures what the near tiers absorb, and the second keeps the remaining misses from being demand misses.",
+          "Two caveats keep this honest. The 80% hit rate is a mean, reported without a distribution or a workload, so it says nothing about the worst step. And a prefetch API is only as good as the job's willingness to call it, since a dataloader that does not announce its reads gets the reactive cache and its misses. The post also says that what it had described so far got them 80% of the way. That is a statement about progress on the work and not a performance gain against a baseline, and it should not be quoted as one.",
+        ],
+        why: "A cache hierarchy works only if misses are rare and predictable at the tier that matters. Prediction through prefetch, and fairness through quota-aware eviction, are what make a shared cache behave for a synchronised fleet, where one tenant's thrashing becomes another tenant's stall.",
+        inPractice:
+          "The names to look for in the post are Owl peers inside the SDK for the near tier, prefetch() to hydrate the regional tier minutes ahead, and capacity and quota aware TTL and LRU eviction. The 80% figure is Meta's reported average hit rate for the distributed data cache.",
+        diagram: {
+          caption: "Near tiers absorb reads, and prefetch fills the regional tier early",
+          columns: [
+            [{ id: "job", label: "Training job", sub: "SDK with Owl peers", kind: "client" }],
+            [
+              { id: "l12", label: "L1/L2 host cache", sub: "GPU host memory and flash", kind: "data" },
+              { id: "pre", label: "prefetch()", sub: "hydrates minutes ahead", kind: "service" },
+            ],
+            [{ id: "l3", label: "L3 regional fabric", sub: "flash-backed BLOB storage", kind: "data" }],
+            [{ id: "hdd", label: "HDD fabric", sub: "ultimate source of truth", kind: "external" }],
+          ],
+          edges: [
+            { from: "job", to: "l12", label: "80% average hit rate" },
+            { from: "job", to: "pre", label: "announce next reads" },
+            { from: "pre", to: "l3", label: "hydrate, prewarm metadata" },
+            { from: "l12", to: "l3", label: "on a miss" },
+            { from: "l3", to: "hdd", label: "on a miss" },
+          ],
+        },
+        check: {
+          prompt: "What does the prefetch() API let the SDK do?",
+          options: [
+            "Hydrate the next few minutes of data into the regional tier early",
+            "Pin a whole dataset in GPU host memory for the length of the job",
+            "Skip the metadata lookup by guessing storage addresses in advance",
+            "Replace the disks as the source of truth for the hottest datasets",
+          ],
+          correctIndex: 0,
+          explain:
+            "The job announces its upcoming reads, and the system pulls that data from remote storage into the regional L3 cache and prewarms metadata. The disks remain the source of truth, and nothing is pinned or guessed.",
+        },
+        checks: [
+          {
+            prompt: "Why must eviction be quota aware in this cache?",
+            options: [
+              "Tenants are unequal, so a big job could evict everyone else's data",
+              "Quotas make the cache faster, because lookups skip the eviction scan",
+              "Regulations require each tenant's data to sit in a separate tier",
+              "Quota limits stop a tenant from reading the same data twice in a row",
+            ],
+            correctIndex: 0,
+            explain:
+              "A shared cache without per-tenant boundaries lets whoever scans the most data flush everyone else's hot set, and their next reads become misses and then stalls. Quota awareness makes each share something the policy respects.",
+          },
+          {
+            prompt: "Which tier does the post describe as the ultimate source of truth?",
+            options: [
+              "The spinning disks behind the regional flash-backed fabric",
+              "The regional flash-backed fabric that sits beside the GPUs",
+              "The spare memory on the hosts that the GPUs are attached to",
+              "The read plan cache that holds the resolved storage addresses",
+            ],
+            correctIndex: 0,
+            explain:
+              "Flash and memory are caches in front of the disks, which keep the authoritative copy. Everything above them can be evicted and rebuilt, which is exactly what makes them caches.",
+          },
+          {
+            prompt: "How should the post's 80% of the way statement be read?",
+            options: [
+              "As progress on the work, not a gain measured against a baseline",
+              "As an 80% reduction in GPU stall time over the previous design",
+              "As the share of reads that the regional fabric now serves directly",
+              "As the improvement in dataset ingestion time after the rollout",
+            ],
+            correctIndex: 0,
+            explain:
+              "The phrase describes how far the described work had got the team, and the post attaches no baseline to it. It is separate from the 80% cache hit rate, which is a different and narrower figure.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "The L1, L2 and L3 tiers, HDDs as the ultimate source of truth, Owl peers in the SDK, the 80% average hit rate, the prefetch() API, and capacity and quota aware TTL and LRU eviction.",
+          },
+        ],
+      },
+      {
+        id: "mas-spikes-and-laggards",
+        title: "Two failures left, and the honest list of what is unsolved",
+        level: "advanced",
+        body: [
+          "Caches and flat metadata make the typical read fast. Two failure modes remain, and the post gives each its own mechanism. The first is the laggard: a storage node that is slow for some reason, holding up one read and with it a synchronised step. The post's answer is hedged reads on the client. If a read has not returned within a short wait, the client sends the same read to another source and takes whichever answer arrives first, which is the technique from the tail-at-scale literature, now living in the SDK.",
+          "A hedge buys protection from a slow node at the price of duplicated work, so it is affordable only when applied to the slow minority. Hedge every read at once and the storage fleet carries double the load. Hedge only after a read has outrun most of its peers and the extra load is small. The way a hedge breaks in production is under overload: when the whole system is slow, every read looks like a laggard, the hedges multiply the traffic, and a slowdown becomes a collapse. That makes the threshold matter, and the post gives none.",
+          "The second failure mode is the spike, and here the source is the training job itself. The post says it is common for the client to create sharp egress spikes during checkpointing, and during data and checkpoint loading hundreds of GPUs read concurrently, model weights are hot, and a GPU restart triggers sharp traffic spikes. A synchronised fleet produces synchronised demand, with every GPU wanting the same bytes at the same moment. The spike causes congestion, timeouts and retries, and the retries add load to a system already in trouble, which stalls GPUs.",
+          "The mechanism is dynamic concurrency control in the SDK, tuned from application-level congestion signals. Instead of every client issuing as many parallel reads as it can, each adjusts how many reads it keeps in flight according to the congestion it observes, backing off when the system strains and ramping up when it clears. It is the idea behind TCP's congestion window, applied a layer up, where the application and not the network stack knows what congestion means for it. Because the control sits in the client, no central coordinator has to notice that the fleet is spiking.",
+          "The post ends with what is not solved. Its future work is scaling storage to network limits, supporting checkpointing without stalling GPUs at even higher scale, and inference workloads, where it says only that there are new challenges it is starting to tackle. Checkpointing being on that list is the honest part: the mechanism described limits the damage of a spike, and the post stops short of claiming to remove it. The stack is called capable of serving AI workloads without causing GPU stalls, and no figure accompanies that, so it reads as a design goal reported as met and not as a measured result.",
+        ],
+        why: "A hedge handles a rare slow node and concurrency control handles a self-inflicted surge, and they are different problems with different fixes. Treating a spike as a laggard and hedging makes it worse, because the duplicate reads add the very load that caused the slowness.",
+        inPractice:
+          "The post names hedged reads for laggards and dynamic concurrency control for egress spikes, and it lists checkpointing at higher scale as future work. It states no hedging threshold and no stall rate, so neither mechanism can be assessed from the post alone.",
+        diagram: {
+          caption: "Each residual failure mode gets a client-side mechanism",
+          columns: [
+            [{ id: "read", label: "Client SDK", sub: "every read goes through it", kind: "client" }],
+            [
+              { id: "lag", label: "Slow storage node", sub: "one read is late", kind: "data", alternative: true },
+              { id: "spk", label: "Egress spike", sub: "checkpoint or GPU restart", kind: "data", alternative: true },
+            ],
+            [
+              { id: "hedge", label: "Hedged read", sub: "ask elsewhere, first wins", kind: "service" },
+              { id: "cc", label: "Concurrency control", sub: "back off on congestion", kind: "service" },
+            ],
+            [{ id: "open", label: "Still unsolved", sub: "checkpoints at larger scale", kind: "external" }],
+          ],
+          edges: [
+            { from: "read", to: "lag", label: "laggard" },
+            { from: "read", to: "spk", label: "synchronised demand" },
+            { from: "lag", to: "hedge", label: "duplicate the read" },
+            { from: "spk", to: "cc", label: "congestion signals" },
+            { from: "cc", to: "open", label: "reduces, not removes" },
+          ],
+        },
+        check: {
+          prompt: "Which mechanism does the post use for sharp egress spikes?",
+          options: [
+            "Dynamic concurrency control in the SDK, using congestion signals",
+            "Hedged reads sent to a second replica after a short timeout",
+            "A larger cache so that checkpoint data is always held in memory",
+            "A central scheduler that staggers the checkpoint time of each job",
+          ],
+          correctIndex: 0,
+          explain:
+            "Spikes come from the clients themselves, so each client adjusts how many reads it has in flight according to the application-level congestion it sees. Hedging is the answer to laggards, and adding more requests during a spike would worsen it.",
+        },
+        checks: [
+          {
+            prompt: "Why can hedged reads backfire when the whole system is slow?",
+            options: [
+              "Every read looks late, so duplicates multiply the load and deepen it",
+              "The hedged copy always arrives second and is therefore discarded",
+              "The client runs out of memory holding two answers to each read",
+              "Storage servers refuse any request that they have already seen",
+            ],
+            correctIndex: 0,
+            explain:
+              "A hedge is extra work spent on the slow minority. If slowness is everywhere, the minority becomes the majority, and the duplicates add the load that caused the problem. The post gives no threshold, so how it avoids this is not stated.",
+          },
+          {
+            prompt: "What does the post list as future work?",
+            options: [
+              "Network-limit scaling, checkpointing at higher scale and inference",
+              "Moving back to global replication, and a proxy for the inference path",
+              "Replacing Tectonic, and caching inference key-value state in memory",
+              "Removing hedged reads, and a larger regional flash tier for training",
+            ],
+            correctIndex: 0,
+            explain:
+              "Three items: scaling storage to network limits, supporting checkpointing without stalling GPUs at even higher scale, and new challenges for inference workloads. The post says nothing about caching for inference beyond that single line.",
+          },
+        ],
+        sources: [
+          {
+            label: "Meta Engineering, Meta's AI Storage Blueprint at Scale (2026)",
+            url: "https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/",
+            supports: "Hedged reads for laggards, dynamic concurrency control from application-level congestion signals, the checkpoint and restart egress spikes, and the three future work items.",
+          },
+        ],
+      },
+    ],
+  },
 ];

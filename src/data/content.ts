@@ -528,6 +528,13 @@ export const recognition: Recognition[] = [
     extraUrl: "https://theaiawards.co.uk/awards-photos-2026/",
     extraLabel: "Photos",
   },
+  {
+    role: "Rising Stars 30",
+    org: "Computing",
+    note: "Named to the 2026 list of young technology professionals, profiled on the clinical platform and the API work behind it",
+    when: "2026",
+    url: "https://www.computing.co.uk/profile/2026/rising-stars-30-2026/sumit-gundawar",
+  },
 ];
 
 export interface Talk {

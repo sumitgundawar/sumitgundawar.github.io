@@ -30,6 +30,8 @@ const person = {
     "Caching",
   ],
 
+  award: recognition.map((r) => `${r.role}, ${r.org}, ${r.when}`),
+
   worksFor: timeline
     .filter((t) => t.label === "Now" && t.org)
     .map((t) => ({ "@type": "Organization", name: t.org })),
@@ -122,5 +124,5 @@ html = html.replace(/([ \t]*)<\/head>/, `${block}\n$1</head>`);
 
 writeFileSync(file, html);
 
-const counts = `${articleNodes.length} articles, ${eventNodes.length} events, ${person.alumniOf.length} schools`;
+const counts = `${articleNodes.length} articles, ${eventNodes.length} events, ${person.alumniOf.length} schools, ${person.award.length} awards`;
 console.log(`structured data: ${nodes.length} nodes written to index.html (${counts})`);

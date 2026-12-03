@@ -242,8 +242,21 @@ export function StatusPage() {
             ))}
             {recognition.map((item) => (
               <li key={item.role + item.org}>
-                <span className="text-t3 text-text-hi">{item.role}</span>
-                <span className="block text-t3 text-text-lo mt-4">{item.org}</span>
+                {item.url ? (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-t3 text-text-hi link-underline"
+                  >
+                    {item.role}
+                  </a>
+                ) : (
+                  <span className="text-t3 text-text-hi">{item.role}</span>
+                )}
+                <span className="block text-t3 text-text-lo mt-4">
+                  {item.org}, {item.when}
+                </span>
               </li>
             ))}
           </ul>

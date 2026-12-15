@@ -98,7 +98,7 @@ function Subject({ subject }: { subject: NonNullable<Card["subject"]> }) {
         href={subject.url}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-t1 font-medium leading-snug link-underline"
+        className="text-t1 font-medium leading-snug link-underline inline-flex items-center gap-8 min-h-[44px]"
         style={{ color: "var(--text-hi)" }}
       >
         {subject.title} <span aria-hidden>&#8599;</span>

@@ -14,7 +14,7 @@ Live at [sumitgundawar.com](https://sumitgundawar.com).
 | `/` | Profile as a status page: work, writing, speaking, education, live signals |
 | `/learn` | System design material: 48 cards, 221 topics (36 beginner, 89 intermediate, 96 advanced), diagrams, cited sources and written quiz banks, including seven case studies and two blog dissections |
 | `/learn/:cardId` | One card, with its topics, diagrams and checks |
-| `/build` | An interview that sizes an architecture to what you are building, and shows what was considered instead |
+| `/build` | Describe a system in plain words and get an architecture, a monthly cost, and the reason for every part |
 | `/writing` | Published articles, pointing at the publishers as canonical |
 
 ## Stack

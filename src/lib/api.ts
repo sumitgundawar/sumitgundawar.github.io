@@ -124,39 +124,19 @@ export async function askStream(
   return whole;
 }
 
-export interface NextQuestion {
-  ask: string;
-  prompt: string;
-  help: string;
-  reason: string;
-  infer: Record<string, string>;
-}
-
-export async function nextQuestion(
-  answers: Record<string, string>,
-  remaining: { id: string; prompt: string; options: string[] }[],
-  timeoutMs = 4500,
-): Promise<NextQuestion | null> {
+export async function readDescriptionRemotely(text: string, timeoutMs = 9000): Promise<unknown> {
   const session = sessionKey();
-  if (!session || !remaining.length) return null;
+  if (!session) return null;
   try {
-    const res = await fetch(`${API}/api/build-next`, {
+    const res = await fetch(`${API}/api/build-read`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session, answers, remaining }),
-
+      body: JSON.stringify({ session, text }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
-    const j = (await res.json()) as Partial<NextQuestion> & { ok?: boolean };
-    if (!j.ok || typeof j.ask !== "string") return null;
-    return {
-      ask: j.ask,
-      prompt: j.prompt ?? "",
-      help: j.help ?? "",
-      reason: j.reason ?? "",
-      infer: j.infer && typeof j.infer === "object" ? j.infer : {},
-    };
+    const j = (await res.json()) as { ok?: boolean; findings?: unknown };
+    return j.ok ? j.findings : null;
   } catch {
     return null;
   }

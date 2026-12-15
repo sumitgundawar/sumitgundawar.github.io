@@ -75,7 +75,8 @@ export function markBooted() {
 }
 
 if (typeof window !== "undefined") {
-  window.setTimeout(markBooted, 2600);
+  if (window.location.pathname === "/") window.setTimeout(markBooted, 2600);
+  else markBooted();
 }
 
 export const prefersStill = () =>
@@ -86,9 +87,13 @@ export function onEnter(
   run: () => void,
   rootMargin = "0% 0% -18% 0%",
 ) {
+  let first = true;
   const io = new IntersectionObserver(
-    ([entry]) => {
-      if (!entry.isIntersecting) return;
+    (entries) => {
+      const box = entries[entries.length - 1].boundingClientRect;
+      const onArrival = first && box.top < window.innerHeight && box.bottom > 0;
+      first = false;
+      if (!onArrival && !entries.some((e) => e.isIntersecting)) return;
       io.disconnect();
       run();
     },

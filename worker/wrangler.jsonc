@@ -18,6 +18,8 @@
     "SUPABASE_URL": "https://jkshqtamzuzmpqftnqhv.supabase.co"
   },
 
+  "ai": { "binding": "AI" },
+
   "kv_namespaces": [{ "binding": "RATE", "id": "ecd045716a8141de8ce9a5c6038cecbd" }],
 
   "d1_databases": [

@@ -10,6 +10,8 @@ const SITEMAP = [
 ];
 const LEARN = SITEMAP.filter((r) => r.startsWith("/learn/"));
 const ROUTES = [
+  "/build?a=kind:marketplace,accounts:teams,payments:subs,media:video,realtime:collab,calls:yes,ai:assist,compliance:health,~db:0",
+  "/build?a=kind:content",
   ...SITEMAP.filter((r) => !r.startsWith("/learn/")),
   ...new Set(["/learn/caching", ...LEARN.filter((_, i) => i % 11 === 0)]),
 ];

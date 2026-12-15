@@ -372,7 +372,7 @@ export function FlowDiagram({
       {!full && (
         <div className="flex items-center justify-between gap-8 mb-8">
           {controls ?? <span />}
-          <button
+          {typeof document !== "undefined" && document.fullscreenEnabled && <button
             type="button"
             onClick={toggleFull}
             aria-label="View full screen"
@@ -384,7 +384,7 @@ export function FlowDiagram({
             }}
           >
             Full screen
-          </button>
+          </button>}
         </div>
       )}
       <div

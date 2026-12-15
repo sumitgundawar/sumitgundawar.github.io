@@ -87,6 +87,8 @@ const allRoutes = [
 ];
 const learnRoutes = allRoutes.filter((r) => r.startsWith("/learn/"));
 const routes = [
+  "/build?a=kind:marketplace,accounts:teams,payments:subs,media:video,realtime:collab,calls:yes,ai:assist,compliance:health,~db:0",
+  "/build?a=kind:content",
   ...allRoutes.filter((r) => !r.startsWith("/learn/")),
   ...new Set(["/learn/caching", ...learnRoutes.filter((_, i) => i % 7 === 0)]),
 ];

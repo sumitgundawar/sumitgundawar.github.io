@@ -72,7 +72,7 @@ export function NewsletterPrompt({ context, line }: { context: string; line: str
     >
       {state === "done" ? (
         <p className="mono text-m1" style={{ color: "var(--accent)" }} role="status">
-          You are on the list. A welcome note is on its way.
+          Almost there. Check your inbox and click the link to confirm, or nothing will be sent.
         </p>
       ) : (
         <>

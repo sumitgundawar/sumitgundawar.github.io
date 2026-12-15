@@ -13,9 +13,11 @@ import {
 import { TOPICS } from "./topics.generated";
 import { docsPage, openApiSpec } from "./openapi";
 import { enqueueBroadcast, type NewsletterEnv } from "./newsletter";
+import { readBrief, type AiBinding } from "./buildRead";
 import { audienceSplit, pagePopularity, trafficSources, visitShape } from "./analytics";
 
 export interface ApiEnv {
+  AI?: AiBinding;
   NVIDIA_API_KEY: string;
   SUPABASE_URL: string;
   SUPABASE_SECRET_KEY: string;
@@ -491,107 +493,20 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
     return withRateHeaders(json({ answer: result.text }, 200, origin), rate);
   }
 
-  if (url.pathname === "/api/build-next" && req.method === "POST") {
-    const b = (await req.json().catch(() => null)) as
-      | {
-          session?: string;
-          answers?: Record<string, string>;
-          remaining?: { id: string; prompt: string; options: string[] }[];
-        }
-      | null;
-
+  if (url.pathname === "/api/build-read" && req.method === "POST") {
+    const b = (await req.json().catch(() => null)) as { session?: string; text?: string } | null;
     if (!SESSION_RE.test(b?.session ?? "")) return json({ error: "bad session" }, 400, origin);
+    const text = typeof b?.text === "string" ? b.text.trim().slice(0, 1500) : "";
+    if (text.length < 10) return json({ error: "too short" }, 400, origin);
 
-    const remaining = Array.isArray(b?.remaining) ? b.remaining.slice(0, 20) : [];
-    const answers = b?.answers && typeof b.answers === "object" ? b.answers : {};
-    if (!remaining.length) return json({ error: "nothing to ask" }, 400, origin);
-
-    const catalogue = remaining
-      .filter((q) => q && ID_RE.test(q.id ?? "") && Array.isArray(q.options))
-      .map((q) => ({
-        id: q.id,
-        prompt: String(q.prompt ?? "").slice(0, 200),
-        options: q.options.filter((o) => typeof o === "string" && ID_RE.test(o)).slice(0, 8),
-      }))
-      .filter((q) => q.options.length >= 2);
-    if (!catalogue.length) return json({ error: "nothing to ask" }, 400, origin);
-
-    const known = new Map(catalogue.map((q) => [q.id, new Set(q.options)]));
-
-    const rate = await rateCheck(env, `build:${clientIp(req)}`, 40, 60);
+    const rate = await rateCheck(env, `read:${clientIp(req)}`, 10, 60);
     if (rate.limited) return withRateHeaders(json({ error: "slow down" }, 429, origin), rate);
-
-    const answered = Object.entries(answers)
-      .filter(([q, o]) => ID_RE.test(q) && typeof o === "string" && ID_RE.test(o))
-      .slice(0, 20)
-      .map(([q, o]) => `${q}=${o}`)
-      .join(", ");
-
-    const system = [
-      "You are interviewing someone about a system they are about to build, to size an architecture for it.",
-      "You are given what they have answered so far and the questions still available.",
-      "Choose the single most useful question to ask next, and rewrite its wording so it refers to what they have already told you.",
-      "If an earlier answer already settles a remaining question beyond reasonable doubt, put it in infer instead of asking it.",
-      "Reply with JSON only, no prose and no code fence:",
-      '{"ask":"<question id>","prompt":"<under 110 characters>","help":"<under 200 characters, or empty>","infer":{"<question id>":"<option id>"},"reason":"<under 90 characters>"}',
-      "ask must be an id from the available list. Every key in infer must be a different id from that list, and every value must be one of that question id's own option ids.",
-      "Never invent an id. Never use an em dash or an en dash. Write in plain British English, second person, no marketing language.",
-    ].join("\n");
-
-    const user = [
-      answered ? `Answered so far: ${answered}` : "Nothing answered yet.",
-      "Available questions:",
-      ...catalogue.map((q) => `- ${q.id}: ${q.prompt} [options: ${q.options.join(", ")}]`),
-    ].join("\n");
-
-    let raw = "";
-    try {
-      const out = await runChain(
-        env.NVIDIA_API_KEY,
-        [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        { maxTokens: 320, temperature: 0.7 },
-      );
-      raw = out.text;
-    } catch {
+    if (!env.AI || (await rateLimited(env, "read-all", 100, 86_400))) {
       return withRateHeaders(json({ ok: false, reason: "unavailable" }, 200, origin), rate);
     }
 
-    const parsed = parseJsonObject(raw);
-    if (!parsed) return withRateHeaders(json({ ok: false, reason: "unparsable" }, 200, origin), rate);
-
-    const ask = typeof parsed.ask === "string" ? parsed.ask : "";
-    if (!known.has(ask)) return withRateHeaders(json({ ok: false, reason: "unknown id" }, 200, origin), rate);
-
-    const infer: Record<string, string> = {};
-    const rawInfer = parsed.infer;
-    if (rawInfer && typeof rawInfer === "object" && !Array.isArray(rawInfer)) {
-      for (const [q, o] of Object.entries(rawInfer as Record<string, unknown>)) {
-        if (q === ask || typeof o !== "string") continue;
-        if (known.get(q)?.has(o)) infer[q] = o;
-      }
-    }
-
-    const clip = (v: unknown, n: number) =>
-      typeof v === "string" ? normaliseDashes(v.replace(/\s+/g, " ").trim()).slice(0, n) : "";
-
-    return withRateHeaders(
-      json(
-        {
-          ok: true,
-          ask,
-          prompt: clip(parsed.prompt, 140),
-          help: clip(parsed.help, 240),
-          reason: clip(parsed.reason, 120),
-          infer,
-        },
-        200,
-        origin,
-      ),
-      rate,
-    );
+    const out = await readBrief(env.AI, text);
+    return withRateHeaders(json(out ? { ok: true, findings: out.findings } : { ok: false, reason: "unavailable" }, 200, origin), rate);
   }
 
   if (url.pathname === "/api/track" && req.method === "POST") {
@@ -697,7 +612,7 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
 
     if (env.TURNSTILE_SECRET) {
       if (typeof b?.turnstileToken !== "string" || !b.turnstileToken) {
-        return json({ error: "Could not verify that you are human." }, 400, origin);
+        return json({ error: "The check that you are human did not finish. Reload the page and try again." }, 400, origin);
       }
       const form = new FormData();
       form.append("secret", env.TURNSTILE_SECRET);
@@ -712,7 +627,7 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
 
       if (!verdict || verdict.success !== true) {
         console.log(JSON.stringify({ at: "subscribe_turnstile_failed", codes: verdict?.["error-codes"] ?? ["no-verdict"] }));
-        return json({ ok: true }, 200, origin);
+        return json({ error: "The check that you are human did not finish. Reload the page and try again." }, 400, origin);
       }
     }
 
@@ -735,7 +650,6 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
       return json({ ok: true }, 200, origin);
     }
 
-    const now = new Date().toISOString();
     if (existing[0]) {
       await sb(env, `subscribers?id=eq.${existing[0].id}`, {
         method: "PATCH",
@@ -921,20 +835,6 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
 }
 
 const safeId = (s: string) => (s ?? "").replace(/[^a-zA-Z0-9 ._/-]/g, "").slice(0, 80) || "unknown";
-
-const ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;
-
-function parseJsonObject(raw: string): Record<string, unknown> | null {
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const v: unknown = JSON.parse(raw.slice(start, end + 1));
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
 
 export function normaliseDashes(s: string): string {
   return (

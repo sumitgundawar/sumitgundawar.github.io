@@ -1,505 +1,583 @@
-import { usePageDwell, usePageMeta } from "@/lib/hooks";
-import { cn } from "@/lib/utils";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Masthead, PageHeader, SiteFooter } from "./primitives";
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { NewsletterPrompt } from "./NewsletterPrompt";
-import { FlowDiagram } from "./FlowDiagram";
-import { track } from "@/lib/track";
-import { nextQuestion } from "@/lib/api";
+import { PlanMap } from "./PlanMap";
+import { trackClick, usePageDwell, usePageMeta } from "@/lib/hooks";
+import { readDescriptionRemotely } from "@/lib/api";
+import { grounded, merge, readDescription } from "@/data/buildParse";
 import {
-  questions,
-  recommend,
-  costBand,
-  headline,
+  PRICES_CHECKED,
+  decode,
+  encode,
+  fieldById,
+  fields,
+  labelOf,
+  money,
+  plan,
+  toMarkdown,
+  worthAsking,
   type Answers,
-  type Recommendation,
+  type Component,
+  type Plan,
 } from "@/data/build";
-import type { Diagram, DiagramEdge } from "@/data/learn";
 
-function toDiagram(recs: Recommendation[]): Diagram {
-  const order: Record<string, number> = { client: 0, edge: 1, service: 2, queue: 3, data: 4, external: 4 };
-  const present = new Set(recs.map((r) => r.id));
+const EXAMPLES: { name: string; text: string }[] = [
+  {
+    name: "A bakery taking orders",
+    text: "I run a bakery. I want a website where local customers order cakes for collection, pay online and upload a photo of the design they want. About 800 people visit a month. My nephew will build it and I care about the cost.",
+  },
+  {
+    name: "A clinic with video calls",
+    text: "Patients book video consultations with clinicians, message them and see their test results. Clinicians, admins and patients need different permissions. We expect 5,000 patients in the first year on a monthly subscription. An AI assistant drafts visit summaries. We have three engineers.",
+  },
+  {
+    name: "Sensors with live dashboards",
+    text: "20,000 devices each send a reading every 10 seconds, and operators watch live dashboards and get alerts. It must not go down. We have a platform team.",
+  },
+  {
+    name: "A personal blog",
+    text: "A personal blog. No accounts, no comments, no payments. Around 2,000 readers a month and it is just me.",
+  },
+];
 
-  const edges: Diagram["edges"] = [];
-  const seen = new Set<string>();
-  const add = (from: string, to: string, isAsync: boolean) => {
-    const key = `${from}->${to}`;
-    if (from === to || !present.has(to) || seen.has(key)) return;
-    seen.add(key);
-    edges.push({ from, to, async: isAsync });
-  };
-  recs.forEach((r) => {
-    r.dependsOn?.forEach((to) => add(r.id, to, false));
-    r.dependsOnAsync?.forEach((to) => add(r.id, to, true));
-  });
-
-  const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
-  const host = recs.find((r) => r.id === "api") ?? recs[0];
-  recs.forEach((r) => {
-    if (r.id !== host?.id && !linked.has(r.id)) add(host.id, r.id, r.kind === "external");
-  });
-
-  const columns: Recommendation[][] = [[], [], [], [], []];
-  recs.forEach((r) => columns[order[r.kind] ?? 2].push(r));
-
-  const withAlternatives = columns.filter((c) => c.length).map((col) =>
-    col.flatMap((r) => {
-      const chosen = {
-        id: r.id,
-        label: r.name,
-        sub: r.pickShort ?? r.pick,
-        kind: r.kind,
-        why: r.why,
-        setup: r.where,
-      };
-      const alt = r.alternatives?.[0];
-      if (!alt) return [chosen];
-      return [
-        chosen,
-        {
-          id: `${r.id}-alt`,
-          label: alt.short ?? alt.name,
-          kind: r.kind,
-          alternative: true,
-          why: `Considered instead of ${r.pick}. ${alt.when}`,
-          setup: "More to set up and usually more to run. Worth it when the condition above is true for you, and not before.",
-        },
-      ];
-    }),
-  );
-
-  const altEdges: DiagramEdge[] = withAlternatives
-    .flat()
-    .filter((n) => "alternative" in n && n.alternative)
-    .map((n) => ({ from: n.id.replace(/-alt$/, ""), to: n.id, label: "or", async: true }));
-
-  return {
-    caption: "Your architecture, and what was considered instead. Hover or tap any component.",
-    columns: withAlternatives,
-    edges: [...edges, ...altEdges],
-  };
+interface Memory {
+  text: string;
+  read: Answers;
+  quotes: Record<string, string>;
+  unclear: string[];
+  chose: string[];
 }
 
-function ComponentCard({ rec }: { rec: Recommendation }) {
-  const [showAlts, setShowAlts] = useState(false);
+const EMPTY: Memory = { text: "", read: {}, quotes: {}, unclear: [], chose: [] };
+const STORE = "sg-build-v2";
 
+function recall(): Memory {
+  try {
+    const m = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Memory | null;
+    return m && typeof m.text === "string" ? { ...EMPTY, ...m } : EMPTY;
+  } catch {
+    return EMPTY;
+  }
+}
+
+function keep(m: Memory) {
+  try {
+    sessionStorage.setItem(STORE, JSON.stringify(m));
+  } catch {
+    return;
+  }
+}
+
+function difference(before: Plan, after: Plan): { text: string; count: number } {
+  const was = new Map(before.components.map((c) => [c.id, c]));
+  const is = new Map(after.components.map((c) => [c.id, c]));
+  const added = after.components.filter((c) => !was.has(c.id)).map((c) => c.name.toLowerCase());
+  const removed = before.components.filter((c) => !is.has(c.id)).map((c) => c.name.toLowerCase());
+  const changed = after.components.filter((c) => was.has(c.id) && was.get(c.id)?.pick !== c.pick).map((c) => c.name.toLowerCase());
+  const part = (verb: string, xs: string[]) => (xs.length ? `${verb} ${xs.slice(0, 4).join(", ")}${xs.length > 4 ? ` and ${xs.length - 4} more` : ""}` : "");
+  const bits = [part("added", added), part("removed", removed), part("changed", changed)].filter(Boolean);
+  const cost = money(before.cost) === money(after.cost) ? "" : `Now ${money(after.cost)} a month.`;
+  const body = bits.length ? bits.join("; ") : "no parts changed";
+  return { text: `${body.charAt(0).toUpperCase()}${body.slice(1)}. ${cost}`.trim(), count: added.length + removed.length + changed.length };
+}
+
+function Part({ c, known, swap, onSwap }: { c: Component; known: (f: string) => string; swap?: number; onSwap: (i?: number) => void }) {
   return (
-    <div
-      className="rounded-lg border p-16 sm:p-24"
-      style={{ borderColor: "var(--rule-3)", background: "var(--ink-2)" }}
-    >
-      <div className="flex items-baseline justify-between gap-12 flex-wrap">
-        <div className="flex items-baseline gap-8 flex-wrap">
-          <span className="text-t1 font-medium" style={{ color: "var(--text-hi)" }}>
-            {rec.name}
+    <article id={`part-${c.id}`} className="bp-part" tabIndex={-1}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-16 gap-y-4">
+        <h3 className="text-t1 font-medium text-text-hi">
+          {c.name}: {c.pick}
+        </h3>
+        <span className="text-t3 tnum text-text-mid">{money(c.cost)} a month</span>
+      </div>
+      <p className="text-t2 text-text-mid mt-12 measure-wide">{c.why}</p>
+      <p className="text-t3 text-text-mid mt-12 measure-wide">{c.run}</p>
+      <div className="bp-because mt-12">
+        <span>Here because of:</span>
+        {c.because.map((f) => (
+          <span key={f} className="text-text-mid">
+            {`${fieldById.get(f)?.name}: ${known(f)}`}
           </span>
-          <span className="mono text-m2" style={{ color: "var(--accent)" }}>
-            {rec.pick}
-          </span>
-        </div>
-        {rec.optional && (
-          <span className="mono text-m2 caps tracking-wide" style={{ color: "var(--warn)" }}>
-            add when needed
-          </span>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-start gap-x-24">
+        {c.alternatives.length > 0 && (
+          <details className="bp-more" open={swap !== undefined || undefined}>
+            <summary>{c.alternatives.length === 1 ? "One other option" : `${c.alternatives.length} other options`}</summary>
+            <div className="mt-4">
+              {c.alternatives.map((x, i) => (
+                <div key={x.name} className="bp-swap">
+                  <div>
+                    <p className="text-t3 text-text-hi">{x.name}</p>
+                    <p className="text-t3 text-text-mid">{x.when}</p>
+                  </div>
+                  <button type="button" className="bp-btn" aria-pressed={swap === i} onClick={() => onSwap(swap === i ? undefined : i)}>
+                    {swap === i ? "Use the suggestion" : "Use this"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        {c.learn && (
+          <Link to={`/learn/${c.learn}`} className="inline-flex items-center min-h-[44px] text-t3 text-text-mid link-underline">
+            How this works
+          </Link>
         )}
       </div>
-
-      <div className="mt-12 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,300px)] md:gap-32 md:items-start">
-        <p className="text-t2 leading-[1.6] measure-wide" style={{ color: "var(--text-mid)" }}>
-          {rec.why}
-        </p>
-        <p className="mono text-m2 mt-12 md:mt-0" style={{ color: "var(--text-lo)" }}>
-          {rec.where}
-        </p>
-      </div>
-
-      <button
-        onClick={() => {
-          setShowAlts((s) => !s);
-          if (!showAlts) track("build_alternatives", { component: rec.id });
-        }}
-        className="mono text-m2 mt-16 link-underline"
-        style={{ color: "var(--accent)" }}
-      >
-        {showAlts ? "hide alternatives" : `switch this · ${rec.alternatives.length} alternatives`}
-      </button>
-
-      {showAlts && (
-        <div className="mt-16 flex flex-col gap-16">
-          {rec.alternatives.map((alt) => (
-            <div key={alt.name} className="border-l-2 pl-12 measure-wide" style={{ borderColor: "var(--rule-2)" }}>
-              <div className="text-t2 font-medium" style={{ color: "var(--text-hi)" }}>
-                {alt.name}
-              </div>
-              <div className="text-t2 leading-relaxed" style={{ color: "var(--text-mid)" }}>
-                {alt.when}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    </article>
   );
-}
-
-interface Adaptive {
-  prompt: string;
-  help: string;
-  reason: string;
-}
-
-interface Snapshot {
-  answers: Answers;
-  currentId: string;
-  note: Adaptive | null;
-  inferred: Record<string, string>;
 }
 
 export function BuildPage() {
   usePageDwell("/build");
-  usePageMeta(
-    "Build a system",
-    "Ten questions about scale, budget and constraints, and a costed architecture with the reasoning attached at the end of them.",
-  );
+  usePageMeta("Build a system", "Describe what you want to build in your own words and get an architecture, a monthly cost, and the reason for every part of it.");
 
   const [params, setParams] = useSearchParams();
+  const code = params.get("a");
+  const started = code !== null;
+  const { known, swaps } = useMemo(() => decode(code), [code]);
+  const p = useMemo(() => plan(known, swaps), [known, swaps]);
+  const asks = useMemo(() => (started ? worthAsking(known, 3) : []), [started, known]);
 
-  const fromUrl = useMemo<Answers>(() => {
-    const raw = params.get("a");
-    if (!raw) return {};
-    const out: Answers = {};
-    for (const pair of raw.split(",")) {
-      const [q, o] = pair.split(":");
-      if (q && o) out[q] = o;
-    }
-    return out;
-  }, [params]);
+  const [memory, setMemory] = useState<Memory>(recall);
+  const [draft, setDraft] = useState(memory.text);
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [bar, setBar] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [wide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches);
+  const top = useRef<HTMLHeadingElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const run = useRef(0);
+  const arriving = useRef(false);
 
-  const [answers, setAnswers] = useState<Answers>(fromUrl);
-  const [currentId, setCurrentId] = useState<string>(() =>
-    Object.keys(fromUrl).length ? "" : (questions[0]?.id ?? ""),
+  const broken = started && Object.keys(known).length === 0 && code !== "";
+
+  useEffect(() => {
+    if (!bar) return;
+    const id = window.setTimeout(() => setBar(""), 12_000);
+    return () => window.clearTimeout(id);
+  }, [bar]);
+
+  const go = useCallback(
+    (next: Answers, nextSwaps: Record<string, number> = {}) => {
+      setParams({ a: encode(next, nextSwaps) }, { preventScrollReset: true });
+    },
+    [setParams],
   );
-  const [note, setNote] = useState<Adaptive | null>(null);
-  const [inferred, setInferred] = useState<Record<string, string>>({});
-  const [thinking, setThinking] = useState(false);
-  const [history, setHistory] = useState<Snapshot[]>([]);
-  const done = !currentId && Object.keys(answers).length > 0;
 
-  const recs = useMemo(() => (done ? recommend(answers) : []), [done, answers]);
-  const diagram = useMemo(() => (recs.length ? toDiagram(recs) : null), [recs]);
+  useEffect(() => {
+    if (!started || !arriving.current) return;
+    arriving.current = false;
+    window.scrollTo({ top: 0 });
+    top.current?.focus({ preventScroll: true });
+  }, [started, code]);
 
-  const advance = async (current: Answers) => {
-    const left = questions.filter((q) => !(q.id in current));
-    if (!left.length) {
-      setCurrentId("");
-      setNote(null);
+  const begin = (next: Answers, m: Memory) => {
+    setMemory(m);
+    keep(m);
+    setBar("");
+    arriving.current = true;
+    go(next);
+  };
+
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (text.length < 10) {
+      setProblem("Write a sentence or two about what it does and who uses it, or pick the closest match below.");
+      box.current?.focus();
       return;
     }
-
-    setThinking(true);
-    const res = await nextQuestion(
-      current,
-      left.map((q) => ({ id: q.id, prompt: q.prompt, options: q.options.map((o) => o.id) })),
-    );
-    setThinking(false);
-
-    const target = res && questions.find((q) => q.id === res.ask);
-    if (res && target) {
-      const merged = { ...current };
-      const filled: Record<string, string> = {};
-      for (const [qid, oid] of Object.entries(res.infer)) {
-        const q = questions.find((x) => x.id === qid);
-        if (!q || qid === res.ask || qid in merged) continue;
-        if (!q.options.some((o) => o.id === oid)) continue;
-        merged[qid] = oid;
-        filled[qid] = oid;
-      }
-      if (!(res.ask in merged)) {
-        setAnswers(merged);
-        setInferred((prev) => ({ ...prev, ...filled }));
-        setCurrentId(res.ask);
-        setNote({ prompt: res.prompt, help: res.help, reason: res.reason });
-        track("build_adaptive", { question: res.ask, inferred: Object.keys(filled).length });
-        return;
-      }
+    setProblem("");
+    setReading(true);
+    const mine = ++run.current;
+    const local = readDescription(text);
+    const remote = grounded(text, await readDescriptionRemotely(text));
+    if (mine !== run.current) return;
+    setReading(false);
+    const r = merge(local, remote);
+    if (!Object.keys(r.answers).length) {
+      setProblem("I could not tell what this is from that. Say what it does and who uses it, for example: a website where customers book appointments and pay online.");
+      box.current?.focus();
+      return;
     }
-
-    setCurrentId(left[0].id);
-    setNote(null);
+    trackClick("build_describe", { target: r.answers.kind ?? "unclear" });
+    begin(r.answers, { text, read: r.answers, quotes: r.quotes, unclear: r.unclear, chose: [] });
   };
 
-  const choose = (qid: string, oid: string, skipped = false) => {
-    setHistory((h) => [...h, { answers, currentId, note, inferred }]);
-    const next = { ...answers, [qid]: oid };
-    setAnswers(next);
-    track(skipped ? "build_skip" : "build_answer", { question: qid, answer: oid });
-    void advance(next);
+  const set = (field: string, option: string) => {
+    const next = { ...known, [field]: option };
+    const after = plan(next, swaps);
+    setBar(`${fieldById.get(field)?.name}: ${labelOf(field, option).toLowerCase()}. ${difference(p, after).text}`);
+    trackClick("build_answer", { target: `${field}:${option}` });
+    const m = { ...memory, unclear: memory.unclear.filter((x) => x !== field), chose: [...memory.chose.filter((x) => x !== field), field] };
+    setMemory(m);
+    keep(m);
+    go(next, swaps);
   };
 
-  const back = () => {
-    const prev = history[history.length - 1];
-    if (!prev) return;
-    setHistory((h) => h.slice(0, -1));
-    setAnswers(prev.answers);
-    setCurrentId(prev.currentId);
-    setNote(prev.note);
-    setInferred(prev.inferred);
+  const swap = (id: string, i?: number) => {
+    const next = { ...swaps };
+    if (i === undefined) delete next[id];
+    else next[id] = i;
+    const after = plan(known, next);
+    setBar(`${after.components.find((c) => c.id === id)?.name}: ${after.components.find((c) => c.id === id)?.pick}. ${money(p.cost) === money(after.cost) ? "The cost is about the same." : `Now ${money(after.cost)} a month.`}`);
+    trackClick("build_swap", { target: id });
+    go(known, next);
   };
 
-  const askInferred = () => {
-    const ids = Object.keys(inferred);
-    if (!ids.length) return;
-    const stripped = { ...answers };
-    ids.forEach((id) => delete stripped[id]);
-    setHistory((h) => [...h, { answers, currentId, note, inferred }]);
-    setAnswers(stripped);
-    setInferred({});
-    setNote(null);
-    setCurrentId(ids[0]);
-    track("build_review_inferred", { count: ids.length });
+  const open = (id: string) => {
+    const el = document.getElementById(`part-${id}`);
+    el?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    el?.focus({ preventScroll: true });
   };
 
-  const [copied, setCopied] = useState(false);
-  const copyLink = async () => {
+  const describeAgain = () => {
+    setDraft(memory.text);
+    setBar("");
+    setParams({});
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0 });
+      box.current?.focus();
+    });
+  };
+
+  const copy = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopied(true);
-      track("build_share", {});
-      setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 2500);
+      trackClick("build_share", {});
     } catch {
+      setBar("This browser would not let me copy. The link is in the address bar.");
     }
   };
 
-  const restart = () => {
-    setAnswers({});
-    setParams({}, { replace: true });
-    setInferred({});
-    setHistory([]);
-    setNote(null);
-    setCurrentId(questions[0]?.id ?? "");
-    track("build_restart", {});
+  const download = () => {
+    const described = Object.keys(memory.read).length > 0 ? memory.text : "";
+    const url = URL.createObjectURL(new Blob([toMarkdown(p, described, window.location.href)], { type: "text/markdown" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "architecture-plan.md";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    trackClick("build_download", {});
   };
 
-  useEffect(() => {
-    if (!done) return;
-    const encoded = Object.entries(answers).map(([q, o]) => `${q}:${o}`).join(",");
-    if (encoded && params.get("a") !== encoded) {
-      setParams({ a: encoded }, { replace: true });
-    }
-  }, [done, answers, params, setParams]);
-
-  const base = questions.find((x) => x.id === currentId) ?? null;
-
-  const q = base && !thinking ? { ...base, prompt: note?.prompt || base.prompt, help: note?.help || base.help } : null;
-  const answeredCount = Object.keys(answers).length;
+  const assumed = fields.filter((f) => !(f.id in known));
+  const guessing = Object.keys(known).length <= 3;
+  const bills = p.components.filter((c) => c.cost[1] > 0).sort((x, y) => y.cost[1] - x.cost[1]);
+  const unclear = memory.unclear.filter((f) => f in known && known[f] === memory.read[f]);
+  const ask = unclear[0] ?? asks[0]?.field;
+  const askField = ask ? fieldById.get(ask) : undefined;
+  const label = (f: string) => labelOf(f, p.answers[f]);
 
   return (
     <>
       <Masthead />
       <main id="content" className="min-h-[100dvh]">
-      <div className="shell pb-96">
-
-        <PageHeader
-          title="Build a system"
-          standfirst="A short interview, then an architecture sized to what you are actually building. The questions adapt to your answers, so it asks what still matters and skips what you have already settled. Every component comes with why it is there, what it costs, and what you would use instead, because a recommendation with no visible alternatives reads as a verdict rather than a choice."
-        />
-
-        {thinking && (
-          <div className="mt-40 flex items-center gap-12" aria-live="polite">
-            <span className="build-pulse" aria-hidden />
-            <span className="mono text-m2" style={{ color: "var(--text-mid)" }}>
-              Working out what to ask next
-            </span>
-          </div>
-        )}
-
-        {q && (
-          <>
-            <div
-              className="sticky z-40 py-16 -mx-[var(--pad)] px-[var(--pad)] border-b border-rule-2"
-              style={{ top: "var(--masthead)", background: "var(--ink)" }}
-            >
-            <div className="flex items-center gap-24">
-              <div
-                role="progressbar"
-                aria-valuenow={answeredCount}
-                aria-valuemin={0}
-                aria-valuemax={questions.length}
-                className="h-8 flex-1"
-                style={{ background: "var(--rule-2)" }}
-              >
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{ width: `${(answeredCount / questions.length) * 100}%`, background: "var(--accent)" }}
-                />
-              </div>
-              <span className="buildstep tnum shrink-0">
-                {answeredCount + 1}
-                <span className="buildstep-of">/{questions.length}</span>
-              </span>
-            </div>
-            </div>
-
-            <div className="mt-32 md:grid md:grid-cols-[minmax(0,1fr)_300px] md:gap-64 md:items-start">
-            <div className="min-w-0">
-              <h2 className="pagetitle">{q.prompt}</h2>
-              {q.help && (
-                <p className="mt-12 text-t2 leading-relaxed measure" style={{ color: "var(--text-mid)" }}>
-                  {q.help}
+        <div className="shell pb-96">
+          {!started || broken ? (
+            <>
+              <PageHeader
+                title="Build a system"
+                standfirst="Say what you want to make, in your own words. You get the parts it needs, what they cost each month, and the reason for each one. You can change anything."
+              />
+              {broken && (
+                <p className="bp-note text-t3 text-text-mid mb-24" role="status">
+                  That link did not contain a plan I could read, so this is a fresh start.
                 </p>
               )}
+              <form onSubmit={(e) => void submit(e)} className="max-w-[760px]">
+                <label htmlFor="bp-describe" className="block text-t1 font-medium text-text-hi mb-12">
+                  What do you want to build?
+                </label>
+                <textarea
+                  id="bp-describe"
+                  ref={box}
+                  className="bp-text"
+                  value={draft}
+                  maxLength={1500}
+                  disabled={reading}
+                  aria-describedby="bp-hint"
+                  aria-invalid={problem ? true : undefined}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+                  }}
+                  placeholder="A website where people book a table, pay a deposit and get a reminder. Maybe 2,000 customers a month. Two of us are building it."
+                />
+                <p id="bp-hint" className="text-t3 text-text-lo mt-12">
+                  It helps to mention who uses it, roughly how many, whether they pay, and who is building it. An AI model reads this once to fill in the form. It is not stored, but leave out names and private details.
+                </p>
+                {problem && (
+                  <p className="text-t3 mt-12" style={{ color: "var(--warn)" }} role="alert">
+                    {problem}
+                  </p>
+                )}
+                <div className="mt-16 flex flex-wrap items-center gap-16">
+                  <button type="submit" className="bp-btn" data-main="" disabled={reading}>
+                    {reading ? "Reading it" : "Make my plan"}
+                  </button>
+                  {reading && (
+                    <span className="text-t3 text-text-mid" role="status">
+                      A few seconds. If the model is slow I carry on without it.
+                    </span>
+                  )}
+                </div>
+              </form>
 
-              <div className="mt-32 grid gap-12 md:grid-cols-2">
-                {q.options.map((o, i) => (
+              <h2 className="text-t1 font-medium text-text-hi mt-48 mb-12">Or start from an example</h2>
+              <div className="flex flex-wrap gap-8">
+                {EXAMPLES.map((x) => (
                   <button
-                    key={o.id}
-                    onClick={() => choose(q.id, o.id)}
-                    className={cn(
-                      "press text-left card card-link px-16 py-16 min-h-[56px] grid grid-cols-[24px_minmax(0,1fr)] gap-12",
-                      q.options.length % 2 === 1 && i === q.options.length - 1 && "md:col-span-2",
-                    )}
+                    key={x.name}
+                    type="button"
+                    className="bp-btn"
+                    disabled={reading}
+                    onClick={() => {
+                      setDraft(x.text);
+                      setProblem("");
+                      box.current?.focus();
+                      box.current?.scrollIntoView({ block: "center" });
+                    }}
                   >
-                    <span className="mono text-m3 text-accent pt-4">
-                      {String.fromCharCode(65 + i)}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-t2 text-text-hi">{o.label}</span>
-                      {o.hint && <span className="block text-t3 text-text-lo mt-4">{o.hint}</span>}
-                    </span>
+                    {x.name}
                   </button>
                 ))}
               </div>
 
-              {Object.keys(inferred).length > 0 && (
-                <p className="mt-16 text-t2 leading-relaxed measure" style={{ color: "var(--text-mid)" }}>
-                  {Object.keys(inferred).length === 1 ? "One question was" : `${Object.keys(inferred).length} questions were`}{" "}
-                  answered from what you had already said, to keep this short.{" "}
-                  <button onClick={askInferred} className="link-underline mono text-m2" style={{ color: "var(--accent)" }}>
-                    Ask me those as well
-                  </button>
-                </p>
-              )}
-
-              <div className="mt-24 flex items-center gap-24 flex-wrap">
-                {history.length > 0 && (
+              <h2 className="text-t1 font-medium text-text-hi mt-48 mb-12">Or pick the closest match</h2>
+              <div className="bp-choices">
+                {fieldById.get("kind")?.options.map((o) => (
                   <button
-                    onClick={back}
-                    className="mono text-m2 text-accent link-underline inline-flex items-center min-h-[44px]"
+                    key={o.id}
+                    type="button"
+                    className="bp-choice"
+                    disabled={reading}
+                    onClick={() => {
+                      trackClick("build_pick", { target: o.id });
+                      begin({ kind: o.id }, { ...EMPTY, chose: ["kind"] });
+                    }}
                   >
-                    ← Back
+                    {o.label}
+                    {o.hint && <small>{o.hint}</small>}
                   </button>
-                )}
-                <button
-                  onClick={() => choose(q.id, q.skipDefault, true)}
-                  className="mono text-m2 text-accent link-underline inline-flex items-center min-h-[44px]"
-                >
-                  Skip, assume a sensible default
-                </button>
+                ))}
               </div>
-            </div>
-
-            <aside className="mt-48 md:mt-0 md:border-l md:pl-32 border-rule-2">
-              {note?.reason && (
-                <div className="mb-32">
-                  <div className="eyebrow mb-8" style={{ color: "var(--accent)" }}>
-                    Why this one
-                  </div>
-                  <p className="text-t3" style={{ color: "var(--text-mid)" }}>
-                    {note.reason}
+            </>
+          ) : (
+            <>
+              <div className="bp-head pt-32 md:pt-48 pb-40">
+                <div className="min-w-0">
+                <h1 ref={top} tabIndex={-1} className="pagetitle display outline-none" data-display>
+                  Your plan
+                </h1>
+                <p className="text-t1 text-text-hi mt-24">{p.headline}</p>
+                {p.buy && (
+                  <p className="text-t2 text-text-mid mt-16 measure-wide">
+                    <span className="text-text-hi">Try {p.buy.name} first.</span> {p.buy.why}
                   </p>
+                )}
+                {guessing && (
+                  <p className="bp-note text-t2 text-text-mid mt-24 max-w-[760px]" data-warn="">
+                    <span className="text-text-hi">Most of this is a guess.</span> I know {Object.keys(known).length} of {fields.length} things about it, so treat the plan and the cost as a rough sketch. Answering the question below will help more than anything else.
+                  </p>
+                )}
                 </div>
-              )}
-              <div className="eyebrow mb-12">What you have told me</div>
-              {answeredCount === 0 ? (
-                <p className="text-t3" style={{ color: "var(--text-lo)" }}>
-                  Nothing yet. Each answer narrows what still needs asking, so the
-                  interview gets shorter as it goes.
+                <div className="min-w-0">
+                <p className="text-t1 tnum text-text-hi">{money(p.cost)} a month{guessing ? ", if my guesses are right" : " to run"}</p>
+                <p className="text-t3 text-text-mid mt-4">
+                  An estimate in US dollars, which is how most of these companies charge. In pounds it is a little less. Prices checked {PRICES_CHECKED}.
+                  {p.usage.length > 0 && ` On top of that: ${p.usage.join("; ")}.`}
                 </p>
-              ) : (
-                <dl className="grid gap-12">
-                  {questions
-                    .filter((item) => item.id in answers)
-                    .map((item) => {
-                      const chosen = item.options.find((o) => o.id === answers[item.id]);
-                      return (
-                        <div key={item.id} className="border-t border-rule-2 pt-12">
-                          <dt className="text-t3" style={{ color: "var(--text-lo)" }}>
-                            {item.prompt}
+                {bills.length > 1 && (
+                  <details className="bp-more max-w-[560px]">
+                    <summary>Where that money goes</summary>
+                    <dl className="mt-4">
+                      {bills.map((c) => (
+                        <div key={c.id} className="flex justify-between gap-16 py-8 border-t border-rule-2 text-t3">
+                          <dt className="text-text-mid">
+                            {c.name}, {c.pickShort ?? c.pick}
                           </dt>
-                          <dd className="mono text-m2 mt-4" style={{ color: "var(--text-hi)" }}>
-                            {chosen?.label ?? answers[item.id]}
-                            {item.id in inferred && (
-                              <span className="text-text-lo"> (assumed)</span>
-                            )}
-                          </dd>
+                          <dd className="tnum text-text-hi shrink-0">{money(c.cost)}</dd>
                         </div>
-                      );
-                    })}
-                </dl>
-              )}
-            </aside>
-            </div>
-          </>
+                      ))}
+                    </dl>
+                    <p className="text-t3 text-text-mid mt-8">Expect to start near the low end. The high end is what it costs once free plans run out and it is busy. Building it costs far more than running it.</p>
+                  </details>
+                )}
+                <div className="mt-24 flex flex-wrap gap-8">
+                  <button type="button" className="bp-btn" onClick={describeAgain}>
+                    {memory.text ? "Edit my description" : "Start again"}
+                  </button>
+                  <button type="button" className="bp-btn" onClick={() => void copy()}>
+                    {copied ? "Link copied" : "Copy link"}
+                  </button>
+                  <button type="button" className="bp-btn" onClick={download}>
+                    Download the plan
+                  </button>
+                </div>
+                </div>
+              </div>
+
+              <div className="bp-layout">
+                <aside className="bp-side" aria-label="What the plan is based on">
+                  <details className="bp-brief" open={wide || undefined}>
+                    <summary>
+                      <span className="text-t2 font-medium text-text-hi">What this is based on</span>
+                      <span className="text-t3 text-text-mid shrink-0">{assumed.length ? `${assumed.length} assumed` : "All set"}</span>
+                    </summary>
+                    <div className="bp-fields">
+                      {fields.map((f) => {
+                        const isKnown = f.id in known;
+                        const quote = isKnown && memory.read[f.id] === known[f.id] ? memory.quotes[f.id] : undefined;
+                        return (
+                          <div key={f.id} className="bp-field">
+                            <label htmlFor={`bp-${f.id}`}>{f.name}</label>
+                            <select
+                              id={`bp-${f.id}`}
+                              className="bp-select"
+                              value={p.answers[f.id]}
+                              data-assumed={isKnown ? undefined : ""}
+                              onChange={(e) => set(f.id, e.target.value)}
+                            >
+                              {f.options.map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="bp-from" data-said={isKnown ? "" : undefined}>
+                              {quote ? `You wrote: "${quote}"` : isKnown ? (memory.chose.includes(f.id) ? "You chose this" : "Set in this link") : "My assumption"}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                </aside>
+
+                <div className="min-w-0">
+                  {askField && (
+                    <section className="bp-note mb-24" aria-labelledby="bp-ask">
+                      <h2 id="bp-ask" className="text-t1 font-medium text-text-hi">
+                        {askField.prompt}
+                      </h2>
+                      <p className="text-t3 text-text-mid mt-4">
+                        {unclear.includes(askField.id)
+                          ? `I read this as "${label(askField.id).toLowerCase()}" and was not certain. Please confirm it.`
+                          : `I assumed "${label(askField.id).toLowerCase()}". This answer could change up to ${asks[0]?.changes} ${asks[0]?.changes === 1 ? "part" : "parts"} of the plan.`}
+                        {askField.help ? ` ${askField.help}` : ""}
+                      </p>
+                      <div className="bp-choices mt-16">
+                        {askField.options.map((o) => (
+                          <button key={o.id} type="button" className="bp-choice" onClick={() => set(askField.id, o.id)}>
+                            {o.label}
+                            {o.hint && <small>{o.hint}</small>}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {p.conflicts.length > 0 && (
+                    <section className="bp-note mb-24" data-warn="">
+                      <h2 className="text-t1 font-medium text-text-hi">{p.conflicts.length === 1 ? "One thing to check" : "Things to check"}</h2>
+                      <ul className="mt-12 grid gap-12">
+                        {p.conflicts.map((x) => (
+                          <li key={x.text} className="text-t2 text-text-mid">
+                            {x.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+
+                  <section aria-labelledby="bp-map-h">
+                    <h2 id="bp-map-h" className="text-t1 font-medium text-text-hi mt-32">
+                      How it fits together
+                    </h2>
+                    <p className="text-t3 text-text-mid mt-4">Choose a part to jump to the reason for it.</p>
+                    <div className="mt-16">
+                      <PlanMap components={p.components} swaps={swaps} onOpen={open} />
+                    </div>
+                  </section>
+
+                  <section aria-labelledby="bp-parts-h" className="mt-48">
+                    <h2 id="bp-parts-h" className="text-t1 font-medium text-text-hi mb-16">
+                      Every part, and why
+                    </h2>
+                    {p.components.map((c) => (
+                      <Part key={c.id} c={c} known={label} swap={swaps[c.id]} onSwap={(i) => swap(c.id, i)} />
+                    ))}
+                  </section>
+
+                  {p.duties.length > 0 && (
+                    <section className="mt-48">
+                      <h2 className="text-t1 font-medium text-text-hi">Rules that apply to you</h2>
+                      <ul className="mt-16 grid gap-16">
+                        {p.duties.map((d) => (
+                          <li key={d.text} className="text-t2 text-text-mid measure-wide">
+                            {d.text}
+                            {d.url && (
+                              <a href={d.url} target="_blank" rel="noopener noreferrer" className="flex w-fit items-center min-h-[44px] text-t3 text-text-hi link-underline">
+                                Read it at {d.source}
+                              </a>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-t3 text-text-lo mt-12">Written for the UK. If you are elsewhere, use your own regulator and choose a region near your users. A starting point and not legal advice.</p>
+                    </section>
+                  )}
+
+                  <section className="mt-48">
+                    <h2 className="text-t1 font-medium text-text-hi">Build it in this order</h2>
+                    <ol className="mt-16 grid gap-12 list-decimal pl-24">
+                      {p.steps.map((s) => (
+                        <li key={s} className="text-t2 text-text-mid pl-4 measure-wide">
+                          {s}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+
+                  <section className="mt-48">
+                    <h2 className="text-t1 font-medium text-text-hi">Left out on purpose</h2>
+                    <ul className="mt-16 grid gap-12">
+                      {p.later.map((l) => (
+                        <li key={l.name} className="text-t2 text-text-mid measure-wide">
+                          <span className="text-text-hi">{l.name}.</span> Wait until {l.when}.
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+
+                  <NewsletterPrompt
+                    context="build"
+                    line="If this was useful, I write about the decisions behind architectures like this one: what broke in production and what the fix cost. Sent when there is something worth sending."
+                  />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </main>
+      {bar &&
+        createPortal(
+          <div className="bp-bar" role="status">
+            <p>{bar}</p>
+            <button type="button" onClick={() => setBar("")}>
+              Close
+            </button>
+          </div>,
+          document.body,
         )}
-
-        {done && diagram && (
-          <div className="mt-32">
-            <div className="flex items-center gap-16 flex-wrap">
-              <button
-                onClick={back}
-                className="mono text-m2 text-accent link-underline inline-flex items-center min-h-[44px]"
-              >
-                ← Change last answer
-              </button>
-              <button onClick={restart} className="mono text-m2 link-underline inline-flex items-center min-h-[44px]" style={{ color: "var(--text-mid)" }}>
-                Start again
-              </button>
-              <button
-                onClick={copyLink}
-                className="mono text-m2 caps tracking-[0.08em] px-12 min-h-[44px] inline-flex items-center"
-                style={{
-                  border: "1px solid var(--rule-3)",
-                  background: "var(--ink-3)",
-                  color: copied ? "var(--accent)" : "var(--text-hi)",
-                }}
-              >
-                {copied ? "link copied" : "copy link"}
-              </button>
-            </div>
-
-            <h2 className="pagetitle display mt-32" data-display>
-              Your architecture
-            </h2>
-            <p className="mt-16 text-t2 leading-relaxed measure" style={{ color: "var(--text-hi)" }}>
-              {headline(answers)}
-            </p>
-            <p className="mt-12 mono text-m1" style={{ color: "var(--accent)" }}>
-              {costBand(answers)}
-            </p>
-
-            <FlowDiagram diagram={diagram} id="build-result" />
-
-            <div className="mt-32 grid gap-12">
-              {recs.map((r) => (
-                <ComponentCard key={r.id} rec={r} />
-              ))}
-            </div>
-
-            <p className="mt-32 text-t2 leading-relaxed measure" style={{ color: "var(--text-mid)" }}>
-              Anything marked add when needed is deliberately not part of the first build. Add it when you
-              have measured that you need it, not before, every component you skip is one you do not have
-              to operate, secure or pay for.
-            </p>
-
-            <NewsletterPrompt
-              context="build"
-              line="If this was useful, I write about the decisions behind architectures like this one: what broke in production and what the fix cost. Sent when there is something worth sending."
-            />
-          </div>
-        )}
-      </div>
-    </main>
       <SiteFooter />
     </>
   );

@@ -6,7 +6,7 @@
     <atom:link href="https://sumitgundawar.com/feed.xml" rel="self" type="application/rss+xml" />
     <description>Writing on building systems that survive production.</description>
     <language>en-GB</language>
-    <lastBuildDate>Tue, 15 Dec 2026 14:20:02 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 15 Dec 2026 14:36:05 GMT</lastBuildDate>
     <item>
       <title>Why Integrations Fall Apart at Scale, and the Four Habits That Keep Them Standing</title>
       <link>https://devm.io/api/integrations-scale-rail</link>

@@ -2639,3 +2639,11 @@
     font-size: 17px !important;
   }
 }
+
+main p,
+main li,
+main dd,
+main h2,
+main h3 {
+  overflow-wrap: anywhere;
+}

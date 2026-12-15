@@ -121,6 +121,17 @@ for (const band of BANDS) {
   await page.close();
 }
 
+{
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, reducedMotion: "reduce" });
+  await page.route("**/*", (route) => (/^(http:\/\/(127\.0\.0\.1|localhost)|data:)/.test(route.request().url()) ? route.continue() : route.abort()));
+  for (const route of learnRoutes) {
+    await page.goto(base + route, { waitUntil: "networkidle" });
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    checked += 1;
+    if (over > 1) failures.push(`320px ${route}: scrolls sideways by ${over}px`);
+  }
+  await page.close();
+}
 await browser.close();
 server.close();
 

@@ -12,10 +12,12 @@ import { interview } from "./interview";
 import { companies } from "./companies";
 import { security } from "./security";
 import { dissections } from "./dissections";
+import { dissections2 } from "./dissections2";
 import { systems } from "./systems";
 import { aiSystems } from "./aiSystems";
 import { osKernel } from "./osKernel";
 import { reliability } from "./reliability";
+import { concepts } from "./concepts";
 import type { Card, Level, Topic } from "./types";
 
 export * from "./types";
@@ -35,10 +37,12 @@ export const cards: Card[] = [
   ...companies,
   ...security,
   ...dissections,
+  ...dissections2,
   ...systems,
   ...aiSystems,
   ...osKernel,
   ...reliability,
+  ...concepts,
 ];
 
 export const allTopics: Topic[] = cards.flatMap((c) => c.topics);

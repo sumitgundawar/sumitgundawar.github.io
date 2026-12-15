@@ -10,8 +10,6 @@
     "logs": { "head_sampling_rate": 1 }
   },
 
-  // Non-secret identifiers only. This repo is public — SLACK_SIGNING_SECRET and
-  // GITHUB_TOKEN must never appear here; set them with `wrangler secret put`.
   "vars": {
     "GITHUB_REPO": "sumitgundawar/sumitgundawar.github.io",
     "SLACK_CHANNEL_ID": "C0BPGE51GTX",
@@ -20,35 +18,12 @@
     "SUPABASE_URL": "https://jkshqtamzuzmpqftnqhv.supabase.co"
   },
 
-  // Weekly analytics digest to Slack. Monday morning, UTC.
-  // Rate limiting state. The in-memory limiter it replaces lived in one
-  // isolate, and Workers run many, so a caller simply hit a fresh counter on
-  // the next request and the limit did close to nothing.
   "kv_namespaces": [{ "binding": "RATE", "id": "ecd045716a8141de8ce9a5c6038cecbd" }],
 
-  // Click analytics. In D1 because creating a table in Supabase needs DDL, and
-  // that needs a credential this tooling does not have; D1 is provisioned by the
-  // same wrangler login that already deploys this Worker. Nothing is split by
-  // it: click_events never existed anywhere, because clicks only ever went to
-  // Google Analytics.
   "d1_databases": [
     { "binding": "ANALYTICS", "database_name": "site-analytics", "database_id": "2f53b68d-82d0-43b5-a1da-5d2914191cd9" }
   ],
 
-  // Newsletter delivery, one message per subscriber.
-  //
-  // Resend's free tier allows 100 sends a DAY, not merely 3,000 a month, and
-  // nothing enforced that: at 101 confirmed subscribers a broadcast would
-  // silently truncate and some people would simply never receive it. A queue
-  // turns a hard third-party quota from a cliff into backpressure.
-  //
-  // max_batch_size is 10 and the consumer stops the moment the daily budget is
-  // spent, returning the rest of the batch for retry, so the queue drains at
-  // exactly the rate the provider allows and resumes the next day.
-  //
-  // max_retries is high because the common failure here is "not today", not
-  // "never": a message deferred by the cap must not be counted out after three
-  // attempts.
   "queues": {
     "producers": [{ "binding": "NEWSLETTER", "queue": "newsletter-sends" }],
     "consumers": [

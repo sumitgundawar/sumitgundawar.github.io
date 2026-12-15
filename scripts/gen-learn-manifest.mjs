@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const SITE = "https://sumitgundawar.com";
 import { cards } from "../src/data/learn/index.ts";
@@ -41,6 +42,21 @@ export const cardCount = ${entries.length};
 writeFileSync("src/data/learn/manifest.ts", body);
 
 const today = new Date().toISOString().slice(0, 10);
+
+const fileDates = new Map();
+function lastCommitDate(file) {
+  if (fileDates.has(file)) return fileDates.get(file);
+  let date = today;
+  try {
+    const out = execFileSync("git", ["log", "-1", "--format=%cI", "--", file], { encoding: "utf8" }).trim();
+    if (out) date = out.slice(0, 10);
+  } catch {
+    date = today;
+  }
+  fileDates.set(file, date);
+  return date;
+}
+
 const fixed = [
   ["/", "1.0"],
   ["/learn", "0.9"],
@@ -50,7 +66,10 @@ const fixed = [
 ];
 const urls = [
   ...fixed.map(([path, priority]) => `  <url><loc>${SITE}${path}</loc><lastmod>${today}</lastmod><priority>${priority}</priority></url>`),
-  ...entries.map((c) => `  <url><loc>${SITE}/learn/${c.id}</loc><lastmod>${today}</lastmod><priority>0.7</priority></url>`),
+  ...entries.map(
+    (c) =>
+      `  <url><loc>${SITE}/learn/${c.id}</loc><lastmod>${lastCommitDate(`src/data/learn/${c.group}.ts`)}</lastmod><priority>0.7</priority></url>`,
+  ),
 ];
 writeFileSync(
   "public/sitemap.xml",

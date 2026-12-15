@@ -54,16 +54,16 @@ export const design2: Card[] = [
           ],
         },
         check: {
-          prompt: "Why does using POST for a read-only search endpoint cost you something?",
+          prompt: "Which cost of POST for read-only search applies to every client, even a same-origin form?",
           options: [
-            "POST forces a CORS preflight in the browser, adding a round trip",
+            "POST bodies are dropped by proxies, so the query never reaches the origin",
             "POST bodies are not logged by proxies, so the query vanishes from traces",
             "POST responses are not cacheable by default, so CDNs and browsers cannot help",
-            "POST will not be retried by infrastructure, so a dropped response re-runs it",
+            "POST forces a new TLS handshake, so every search pays connection setup",
           ],
           correctIndex: 2,
           explain:
-            "Methods carry meaning to infrastructure that never reads your code. A GET can be cached at the edge and retried by anything in the path; a POST is assumed to change state and gets neither. The preflight and the lost retry are real costs too, and they all have the same cause, which is that you told the network this was a write.",
+            "Methods carry meaning to infrastructure that never reads your code. A GET can be cached at the edge and retried by anything in the path; a POST is assumed to change state and gets neither. The cross-origin preflight and the lost automatic retry are real costs too, but cacheability is the one every client pays, and they all have the same cause, which is that you told the network this was a write.",
         },
         checks: [
           {
@@ -218,11 +218,11 @@ export const design2: Card[] = [
           "The schema is the part that changes how teams work, because it makes compatibility a build-time question. The rules are simple and unforgiving: field numbers are the wire identity, so they are never reused, and a removed field's number is marked reserved so nobody can accidentally take it. Unknown fields are preserved through a decode and re-encode, so an old intermediary does not silently strip data written by a newer one. Break those rules and the failure is not a parse error, it is a value quietly landing in the wrong field.",
           "Deadlines are the underrated feature. A gRPC call carries a deadline as part of the call itself, and it propagates: a service that received a call with 300ms remaining passes what is left to whatever it calls next, so the whole tree agrees on when the work stops being useful. Do that with REST and you are wiring an X-Request-Deadline header through every hop by hand, and getting it wrong somewhere, which is how a client that gave up eight seconds ago ends up paying for a database query that is still running.",
           "The costs are mostly at the edges. Browsers cannot emit or read HTTP/2 trailers, where gRPC puts its status, so calling gRPC from a browser needs gRPC-Web and a proxy such as Envoy to translate. Debugging by hand is harder, because you cannot read the bytes without the schema, and the tooling (grpcurl and friends) is one more thing to install on a machine where curl was already there.",
-          "There is an operational trap worth knowing before it finds you. gRPC holds long-lived connections, so a layer 4 load balancer that balances connections rather than requests will pin every call from a client to one backend, and adding capacity does nothing at all: the new instances sit idle while one melts. The fixes are a proxy that understands HTTP/2 request-level balancing, or client-side load balancing with a resolver that knows the backend set. The usual arrangement is gRPC between your own services and REST or GraphQL at the public edge, which is Google's own split.",
+          "There is an operational trap worth knowing before it finds you. gRPC holds long-lived connections, so a layer 4 load balancer that balances connections rather than requests will pin every call from a client to one backend, and adding capacity does nothing at all: the new instances sit idle while one melts. The fixes are a proxy that understands HTTP/2 request-level balancing, or client-side load balancing with a resolver that knows the backend set. The usual arrangement is gRPC between your own services and REST or GraphQL at the public edge.",
         ],
         why: "gRPC buys performance, typed contracts and propagating deadlines, and charges you in reach and legibility. Both ends being yours is the condition that makes the trade sensible, which is why the boundary between internal and public traffic is usually also the boundary between gRPC and JSON.",
         inPractice:
-          "Google runs gRPC internally at very large scale and exposes REST and JSON publicly, and the recommendation to split it that way is theirs. Kubernetes components speak protobuf to the API server for the same reasons, while the same API is available as JSON for everyone reading it with kubectl and curl.",
+          "Google runs gRPC internally at very large scale and publishes most of its Cloud APIs as both gRPC and REST and JSON from one protobuf definition. Kubernetes components speak protobuf to the API server for the same reasons, while the same API is available as JSON for everyone reading it with kubectl and curl.",
         diagram: {
           caption: "Internal binary, public JSON, and the proxy where they meet",
           columns: [
@@ -314,7 +314,7 @@ export const design2: Card[] = [
           "A webhook inverts the direction. Instead of clients polling you, you call them when something happens, which removes the polling load and cuts the latency from an average of half the poll interval to roughly the time of one request.",
           "The saving is larger than it looks. A thousand integrators polling a quiet endpoint every thirty seconds is 2,880,000 requests a day, and if events arrive for one integrator in a hundred per poll then 99% of that traffic exists to learn that nothing happened. The same information as webhooks is about 29,000 calls, made only when there is something to say.",
           "What you have bought instead is a delivery problem, and it is yours rather than theirs. Receivers go down, respond in eight seconds, return 200 while failing internally, or vanish for a fortnight. So a webhook sender is really four things: a queue, a retry policy, a dead letter path, and somewhere an integrator can see what failed and why.",
-          "Retries need a budget and a shape. Immediate, then 1 minute, 5, 30, 2 hours, 6 hours, and stop at 24 gives eight attempts across a day and covers both a deploy and a night of downtime; Stripe runs the same idea out to three days. Jitter every interval, because a receiver that fell over under load will otherwise be hit by every sender's retry at the same second and fall over again.",
+          "Retries need a budget and a shape. Immediate, then 1 minute, 5, 30, 2 hours, 6 hours, and a last try at 24 hours gives seven attempts across a day and covers both a deploy and a night of downtime; Stripe runs the same idea out to three days. Jitter every interval, because a receiver that fell over under load will otherwise be hit by every sender's retry at the same second and fall over again.",
           "Receivers have to verify the call came from you. An HMAC-SHA256 over the raw body with a shared secret, sent as a header, and a timestamp in the signed payload so a captured request cannot be replayed a week later. Sign the raw bytes, not the parsed object: a receiver that re-serialises JSON before checking will compute a different digest for the same message and reject you, which is one of the more annoying afternoons in this line of work. Order is the part people forget. Retries mean the second event can land before the first, so a payload carries a sequence number or an event timestamp, and the receiver is expected to ignore anything older than what it already holds. Without that, a customer.updated for a stale version arriving after the current one silently reverts a record, and nobody notices until a support ticket says the address changed back on its own.",
         ],
         why:
@@ -419,7 +419,7 @@ export const design2: Card[] = [
         ],
         why: "Most teams version and then never remove anything, which is the worst of both worlds: all the cost of maintaining parallel behaviour and none of the freedom to change. Per-version usage telemetry is what turns retirement into a decision someone can actually make.",
         inPractice:
-          "Stripe pins each account to the version it integrated against and transforms between versions on every call, and has kept old integrations working for over a decade. At the other extreme, Twitter's retirement of v1.1 in 2023 shows the other lever: when the old version genuinely must go, the deadline has to be real, and the ecosystem finds out who was still on it the hard way.",
+          "Stripe pins each account to the version it integrated against and transforms between versions on every call, and has kept old integrations working for over a decade. At the other extreme, Twitter ending free API access in 2023 shows the other lever: when access genuinely must change, the ecosystem finds out who was depending on it the hard way.",
         diagram: {
           caption: "A pinned version, and the transforms that keep an old client working",
           columns: [
@@ -505,17 +505,17 @@ export const design2: Card[] = [
           {
             label: "MDN: using server-sent events",
             url: "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events",
-            supports: "That the browser reconnects automatically and sends the last event id it saw, so the server can resume rather than restart, which is the feature commonly reimplemented on top of WebSockets.",
+            supports: "That the browser reconnects automatically and sends the last event id it saw, so a server that keeps history can resume rather than restart, which is the feature commonly reimplemented on top of WebSockets.",
           },
         ],
         title: "Polling, long polling, SSE, WebSockets",
         level: "advanced",
         body: [
           "Polling asks repeatedly on a timer. It is simple, it works through every proxy ever built, and it is wasteful in a way worth quantifying: a thousand clients polling every five seconds is 17 million requests a day, and if something happens once an hour per client then 99.9 per cent of that traffic exists to learn that nothing happened. Latency is bounded by the interval, so halving the latency doubles the load. Long polling holds the request open until there is news or a timeout, which removes the waste and keeps the simplicity, at the cost of a held connection per waiting client and a proxy somewhere that will close it after 30 or 60 seconds regardless of what you intended. It is the pragmatic choice more often than its reputation suggests.",
-          "Server-sent events are a one-way stream from server to client over ordinary HTTP. The browser reconnects automatically, and it will send the last event id it saw so the server can resume rather than restart, which is a feature people reimplement badly on top of WebSockets. Everything in the path treats it as a normal HTTP response, so compression, authentication and proxies all behave.",
+          "Server-sent events are a one-way stream from server to client over ordinary HTTP. The browser reconnects automatically after a dropped connection and sends the last event id it saw, provided the server set ids, so a server that keeps history can resume rather than restart, which is a feature people reimplement badly on top of WebSockets. Everything in the path treats it as a normal HTTP response, so compression, authentication and proxies all behave.",
           "WebSockets give a persistent two-way channel after an HTTP upgrade handshake. That is what you want when the client also sends frequently: chat, collaborative editing, games, live cursors. What you have taken on is a protocol of your own design, since the frames carry bytes and nothing above that: message types, acknowledgements, resumption and heartbeats are now yours to define.",
           "Read the four as a cost ladder rather than as a ranking. Each step buys lower latency and charges you in held connections, server-side state and operational complexity. The right answer for a dashboard that updates every few seconds is often the one at the bottom of the ladder, and choosing WebSockets for it means writing reconnection logic to solve a problem polling never had.",
-          "Two practical notes that decide real implementations. Intermediaries close idle connections, so anything long-lived needs a heartbeat every 30 seconds or so, and both SSE and WebSockets need to tolerate a reconnect at any moment, which in turn means the server must be able to answer what did I miss. And HTTP/2 changed the arithmetic for SSE: the old six-connection-per-host limit that made it awkward applies per connection rather than per stream, so many streams now share one.",
+          "Two practical notes that decide real implementations. Intermediaries close idle connections, so anything long-lived needs a heartbeat every 30 seconds or so, and both SSE and WebSockets need to tolerate a reconnect at any moment, which in turn means the server must be able to answer what did I miss. And HTTP/2 changed the arithmetic for SSE: the old limit of six connections per host applies to HTTP/1.1, and over HTTP/2 many streams share one connection, bounded by the negotiated stream limit, commonly 100.",
       "The hard part of any persistent connection is not establishing it but surviving the network between you and the client. Mobile networks and corporate proxies commonly drop an idle TCP connection after a minute or two without telling either end, so both sides believe they are connected and neither is, which is why a heartbeat on a shorter interval than the shortest intermediary timeout is not optional. The server also needs its own read deadline, because a connection whose peer vanished consumes a file descriptor and whatever memory it was holding until something notices.",
       "Reconnection is where correctness lives. A client that reconnects must be able to say where it left off or the gap becomes silent data loss, which is what server-sent events solve with an event id and a Last-Event-ID header on reconnect, and what WebSocket implementations have to build themselves. Reconnects also arrive in a herd after any deployment or network blip, so backoff with jitter is the difference between a rolling restart and a self-inflicted denial of service. The general shape is that a push transport is easy to demonstrate and is almost entirely made of its failure handling.",
     ],
@@ -539,7 +539,7 @@ export const design2: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "The browser reconnects on its own and replays the last id it saw, which is exactly the resumption logic teams write by hand on top of WebSockets and often get subtly wrong.",
+              "The browser reconnects on its own and sends the last id it saw, provided the server set ids, so a server that keeps history can resume from that point, which is exactly the resumption logic teams write by hand on top of WebSockets and often get subtly wrong.",
           },
           {
             prompt: "Why does any long-lived connection need a heartbeat every 30 seconds or so?",
@@ -700,7 +700,7 @@ export const design2: Card[] = [
         ],
         why: "Presence is the standard example of a feature whose cost is invisible in the spec. Recognising it as a fan-out problem rather than a storage problem is the insight being tested.",
         inPractice:
-          "Slack and Discord both throttle typing indicators hard and treat presence as expendable under load, which is the design decision rather than an implementation detail: the feature is defined as one that may be dropped.",
+          "Chat products commonly throttle typing indicators hard and treat presence as expendable under load, which is the design decision rather than an implementation detail: the feature is defined as one that may be dropped.",
         check: {
           prompt: "Why is presence expensive at scale?",
           options: [
@@ -772,7 +772,7 @@ export const design2: Card[] = [
         check: {
           prompt: "What does a client do when a persistent connection drops?",
           options: [
-            "The client replays from the last event it successfully saw",
+            "The client reconnects and asks to resume after its last seen event",
             "The client clears its state and downloads everything again",
             "The server keeps the old socket open until the client returns",
             "The server refuses any reconnection from the same identity",
@@ -934,16 +934,16 @@ export const design2: Card[] = [
         },
         sources: [
           {
-            label: "Elasticsearch: theory behind relevance scoring",
-            url: "https://www.elastic.co/guide/en/elasticsearch/guide/current/scoring-theory.html",
-            supports: "That BM25 replaced TF-IDF as the default scoring function, and what saturation and length normalisation change about the result.",
+            label: "Elastic, Practical BM25 part 2: the algorithm and its variables",
+            url: "https://www.elastic.co/blog/practical-bm25-part-2-the-bm25-algorithm-and-its-variables",
+            supports: "That BM25 became the default scoring function in Elasticsearch 5.0, and what term-frequency saturation and tunable length normalisation change about the result.",
           },
         ],
         title: "Relevance and ranking",
         level: "advanced",
         body: [
           "Matching is the easy half and it is the half that gets built. Ranking decides which of ten thousand matches appear in the first five results, and since almost nobody looks past those, ranking is what users experience as the quality of your search.",
-          "The classical scoring is TF-IDF and its better-behaved successor BM25: a term counts for more when it appears often in a document and less when it appears in many documents, so rare words carry the signal and common ones do not. BM25 adds saturation, so the twentieth occurrence of a word adds almost nothing, and length normalisation, so a long document does not win simply by containing more words. That saturation is the practical difference and it is why BM25 is the default in every serious engine.",
+          "The classical scoring is TF-IDF and its better-behaved successor BM25: a term counts for more when it appears often in a document and less when it appears in many documents, so rare words carry the signal and common ones do not. BM25 adds saturation, so the twentieth occurrence of a word adds almost nothing, and a tunable length normalisation, so a long document does not win simply by containing more words. That saturation is the practical difference and it is why BM25 is the default in Lucene-based engines.",
           "Text score alone produces results that are correct and feel wrong, because relevance in a product is not only about words. Real ranking blends the text score with business signals: recency for news, popularity or conversion rate for commerce, stock availability, distance, and whatever personalisation you can justify. Each is a weight, and the weights are a product decision rather than a technical one.",
           "Two search-specific mechanics are worth knowing. Boosting weights a field or a condition, so a match in the title counts for more than one in the body, which is usually the single highest-value tuning change available. Faceting turns the result set into counts by attribute, which lets people narrow rather than reformulate, and it is often more valuable than any ranking improvement because it changes what the user can do rather than what they are shown.",
           "Measure it, or the tuning is a matter of taste. Click-through on the top results, the rate of searches that return nothing, the rate that lead to a session ending without a click, and the position of the item people eventually chose. Those numbers tell you whether a change helped, and they are the difference between search as an engineering exercise and search as a product.",
@@ -968,14 +968,14 @@ export const design2: Card[] = [
           {
             prompt: "What does BM25 add over plain TF-IDF?",
             options: [
-              "Saturation, so repeated terms stop adding score, plus length normalisation",
+              "Saturation, so repeated terms stop adding score, and tunable length norms",
               "Support for phrase queries, which TF-IDF scoring cannot express",
               "Per-field boosting, so a title match outweighs a body match",
               "Stemming, which reduces related words to a shared root before scoring",
             ],
             correctIndex: 0,
             explain:
-              "Without saturation, a page repeating a word forty times outranks a better one that says it twice. Length normalisation stops long documents winning by sheer volume of words.",
+              "Without saturation, a page repeating a word forty times outranks a better one that says it twice. Tunable length normalisation stops long documents winning by sheer volume of words.",
           },
           {
             prompt: "Which is usually the highest-value tuning change in a product search?",
@@ -1245,7 +1245,7 @@ export const design2: Card[] = [
         title: "Object storage versus databases and disks",
         level: "advanced",
         body: [
-          "Object storage holds immutable blobs addressed by key, with effectively unlimited capacity, eleven nines of durability in the major services, and a cost per gigabyte an order of magnitude below block storage. It is not a filesystem: there are no directories, only keys that contain slashes, and there is no partial update, only replacing an object wholesale. Putting files in a database instead inflates every backup, slows every replica, and spends expensive storage on bytes that no query will ever filter on. The standard shape is the file in object storage and its metadata in the database: key, size, owner, content type, checksum. That split keeps the database small enough to restore quickly, which is the property you care about on the day it matters.",
+          "Object storage holds immutable blobs addressed by key, with effectively unlimited capacity, eleven nines of durability in the major services, and a cost per gigabyte several times below block storage, and far lower again in the archival tiers. It is not a filesystem: there are no directories, only keys that contain slashes, and there is no partial update, only replacing an object wholesale. Putting files in a database instead inflates every backup, slows every replica, and spends expensive storage on bytes that no query will ever filter on. The standard shape is the file in object storage and its metadata in the database: key, size, owner, content type, checksum. That split keeps the database small enough to restore quickly, which is the property you care about on the day it matters.",
           "Storage classes are where the money is. Hot storage for what is served, infrequent access for what is occasionally read, archival tiers for what is kept because someone must. The archival tiers are dramatically cheaper per gigabyte and charge for retrieval and for a minimum storage duration, so moving the wrong data there costs more than leaving it. Lifecycle rules automate the transition by age, and setting one up is usually the largest single saving on a storage bill.",
           "The costs that surprise people are not storage at all. Egress is charged per gigabyte leaving the provider and is frequently the largest line, which is why a CDN in front of a bucket pays for itself twice over: it cuts latency and it cuts the number of times the same object leaves the origin. Request charges matter too when the objects are small: a million tiny objects costs more in requests than in bytes.",
           "Consistency is no longer the trap it was. S3 has offered strong read-after-write consistency since December 2020, so an object is readable immediately after it is written, and the elaborate workarounds built for the old model can be deleted. Versioning is worth enabling deliberately, because it turns an accidental overwrite from a data loss incident into a lookup, and because it is what makes deletion recoverable.",
@@ -1312,7 +1312,7 @@ export const design2: Card[] = [
           {
             label: "AWS: uploading objects with presigned URLs",
             url: "https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html",
-            supports: "That the signature encodes the key, expiry and conditions, so the permission is narrow and expiring rather than a credential handed to a browser.",
+            supports: "That the signature encodes the key, expiry and any signed headers, so the permission is narrow and expiring rather than a credential handed to a browser.",
           },
         ],
         title: "Direct uploads with pre-signed URLs",
@@ -1320,7 +1320,7 @@ export const design2: Card[] = [
         body: [
           "Routing uploads through your API means large files consume your bandwidth, your memory, your request timeouts and your autoscaling budget, to nobody's benefit. A single 2GB upload can occupy a worker for minutes, and a handful of them at once will exhaust a service sized perfectly well for its actual work.",
           "A pre-signed URL removes the problem rather than solving it. Your server authorises the upload and returns a time-limited URL; the client sends the bytes straight to object storage. The signature encodes what may be uploaded, to which key, until when, so the permission is narrow and expiring rather than a credential handed to a browser.",
-          "The constraints belong in the signature, not in a check afterwards. Sign a specific key so a client cannot choose where the object lands, set a content length range so nobody uploads a hundred gigabytes, pin the content type, and keep the expiry short, minutes rather than hours. Anything you fail to constrain is something the holder of that URL may do.",
+          "The constraints belong in the signature, not in a check afterwards. Sign a specific key so a client cannot choose where the object lands, pin the exact content length, or use a presigned POST policy with a content length range, so nobody uploads a hundred gigabytes, pin the content type, and keep the expiry short, minutes rather than hours. Anything you fail to constrain is something the holder of that URL may do.",
           "Completion has to be discovered rather than trusted. The client telling your API that it finished is a claim, and a malicious or merely buggy client can make it without uploading anything. The reliable signal is an event from the storage service itself, which is also what lets you verify size, type and checksum before treating the object as real.",
           "Two more things worth building in. Multipart upload splits a large file into parts that upload in parallel and resume individually, which is what makes uploads survive a mobile connection; incomplete multipart uploads then linger and are billed, so a lifecycle rule to abort them after a few days belongs in the same change. And validate the content rather than the extension, because a file named image.png that contains something else is the oldest trick in the list.",
           "The result is an API that stays small and fast because the large payloads never touch it. That is the general shape worth recognising: the best way to scale a piece of work is often to arrange for it not to arrive.",
@@ -1348,7 +1348,7 @@ export const design2: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Anything not constrained by the signature is something the URL holder may do. A size range in the signature is enforced by the storage service; a check afterwards happens once the bytes are already paid for.",
+              "Anything not constrained by the signature is something the URL holder may do. A size limit in the signature or POST policy is enforced by the storage service; a check afterwards happens once the bytes are already paid for.",
           },
           {
             prompt: "Why not trust the client's message that its upload has finished?",
@@ -1426,7 +1426,7 @@ export const design2: Card[] = [
           "The player measures throughput and switches renditions between segments, so a connection that degrades produces lower quality rather than a stall. That is adaptive bitrate, and it is the reason streaming survives a train tunnel when a single progressive MP4 does not. HLS and DASH differ in details and agree on this design.",
           "Transcoding is expensive and it is paid once per title against a saving on every playback, which is why it is worth doing carefully. A fixed ladder applied to every video is wrong in both directions at once: it wastes bits on an animation with flat colour and starves a grainy night scene. Per-title and per-shot encoding measure the content and choose the ladder for it, and Netflix has published savings in the region of 30 per cent at equal quality from exactly that.",
           "The startup sequence is what users judge, and it is a specific engineering problem rather than a consequence of good encoding. Start on a low rendition so playback begins quickly, then climb once throughput is known. Keep the first segments short so the first frame arrives sooner. Preload the manifest and the first segment when intent is obvious. Time to first frame is the metric that correlates with abandonment, not average bitrate.",
-          "Live is a different problem wearing the same clothes. Segment duration sets the floor on latency, since a segment cannot be served until it exists, so ordinary HLS sits several seconds behind. Low-latency variants deliver partial segments to cut that, at the cost of more requests and more complexity in the packager, and the question to ask is whether the product needs seconds or needs to be honest that it does not. Then storage and rights. Every rendition of every title is another copy, so a ladder of six renditions is six times the storage before any language or subtitle variant. Digital rights management adds licence servers and encrypted segments, and it is a business requirement rather than a technical one, which is worth saying out loud because it is the part that most complicates an otherwise clean pipeline.",
+          "Live is a different problem wearing the same clothes. Segment duration sets the floor on latency, since a segment cannot be served until it exists, so ordinary HLS typically sits fifteen to thirty seconds behind. Low-latency variants deliver partial segments to cut that, at the cost of more requests and more complexity in the packager, and the question to ask is whether the product needs seconds or needs to be honest that it does not. Then storage and rights. Every rendition of every title is another copy, so a ladder of six renditions is a multiple of the storage of the top rung alone, before any language or subtitle variant. Digital rights management adds licence servers and encrypted segments, and it is a business requirement rather than a technical one, which is worth saying out loud because it is the part that most complicates an otherwise clean pipeline.",
         ],
         why: "Adaptive bitrate exists because bandwidth is variable and unpredictable. Serving one file forces a choice between buffering for slow connections and wasting quality on fast ones.",
         inPractice: "Netflix encodes each title into many renditions and tunes them per title, an animated film and a dark action film need different bitrates for the same perceived quality.",
@@ -1487,13 +1487,13 @@ export const design2: Card[] = [
             label: "AWS, using Amazon S3 storage classes",
             url: "https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html",
             supports:
-              "That cheaper classes carry retrieval charges and, for archival tiers, retrieval times measured in minutes or hours, and that lifecycle rules move objects between classes by age.",
+              "That cheaper classes carry retrieval charges and, for the deeper archival tiers, retrieval times measured in minutes or hours, and that lifecycle rules move objects between classes by age.",
           },
         ],
         title: "Storage tiers and the bill you only see later",
         level: "intermediate",
         body: [
-          "Object storage is sold in tiers and the headline price is the per gigabyte figure, which is the one that misleads. Cheaper tiers charge to read, charge a minimum storage duration, and in the archival tiers take minutes or hours to produce the object at all.",
+          "Object storage is sold in tiers and the headline price is the per gigabyte figure, which is the one that misleads. Cheaper tiers charge to read, charge a minimum storage duration, and in the deeper archival tiers take minutes or hours to produce the object at all.",
           "So the tier is a statement about access pattern rather than about importance. Data read daily belongs in the standard tier whatever it costs, because retrieval charges will dwarf the saving. Data nobody has touched in a year belongs in an archive tier, and the retrieval cost is irrelevant precisely because it is rarely paid.",
           "Lifecycle rules automate the transition by age, which is the right default and hides a trap. Age is a proxy for access, and it is a bad proxy for anything with a long tail: a support case reopened after eighteen months, a compliance export, a backfill. Those are exactly the moments when somebody needs the cold data in a hurry, which is when they discover the retrieval window.",
           "The minimum duration charge catches teams out in the other direction. Move an object to a tier with a ninety day minimum and delete it after a week, and you are billed for the remaining eighty three days. For short-lived data a lifecycle rule can cost strictly more than doing nothing, which is a counterintuitive enough result that it is worth checking before enabling one.",
@@ -1524,7 +1524,7 @@ export const design2: Card[] = [
         title: "Derivatives: never serve the original",
         level: "intermediate",
         body: [
-          "A user uploads a four thousand pixel photograph and it gets rendered into a two hundred pixel avatar. Serving the original means sending twenty times the bytes needed, on a connection that may be a phone on mobile data, so the first rule is that the thing uploaded is not the thing served.",
+          "A user uploads a four thousand pixel photograph and it gets rendered into a two hundred pixel avatar. Serving the original means sending four hundred times the pixels needed, and many times the bytes even after compression, on a connection that may be a phone on mobile data, so the first rule is that the thing uploaded is not the thing served.",
           "The question is when derivatives get made. Generating every size at upload time is simple and predictable, and it guarantees you produce sizes nobody asks for while being unable to produce the one added next quarter without reprocessing everything. Generating on first request and caching inverts both properties: only requested sizes exist, a new size needs no migration, and the first request for each pays the conversion.",
           "On demand is the usual answer, with the resize behind a cache keyed on the parameters so the cost is paid once per variant. It needs two guards. The parameters must be constrained to an allowlist or signed, or the endpoint is an invitation to request ten thousand distinct sizes and exhaust the processors. And there must be a bound on the source, because a decompression bomb is a small file that becomes an enormous bitmap in memory.",
           "Format selection belongs in the same layer. Modern formats are substantially smaller and not universally supported, so the service should choose based on what the client says it accepts, which is only possible when something is generating per request rather than serving a fixed file.",
@@ -1687,13 +1687,13 @@ export const design2: Card[] = [
           prompt: "Why can't you immediately revoke a standard JWT?",
           options: [
             "The signature covers an expiry claim, which cannot be altered after issue",
-            "It is held only by the client, so the server has no stored copy it could delete",
+            "The signature covers the user id, which cannot be changed after issue",
             "Validation is local by design, so no server reads state that could mark it dead",
-            "Revoking means rotating the signing key, which invalidates every token at once",
+            "Revoking requires re-signing the token, which only the client can do",
           ],
           correctIndex: 2,
           explain:
-            "Validation is local by design, and revocation needs shared state, precisely what the token was chosen to avoid. Rotating the signing key does revoke it, but it revokes everyone's at once, which is a blast radius rather than a mechanism.",
+            "Validation is local by design, and revocation needs shared state, precisely what the token was chosen to avoid. Rotating the signing key would revoke it, but it revokes everyone's at once, which is a blast radius rather than a mechanism.",
         },
         checks: [
           {
@@ -1857,7 +1857,7 @@ export const design2: Card[] = [
         body: [
           "Secrets belong in a manager with rotation and an audit trail, not in environment variables committed to a repository or baked into an image. The property that matters is not secrecy alone but revocability: when a credential leaks, the question is how quickly it can be replaced and how confidently you can tell what it touched. A secret nobody can rotate without a deploy is a secret that will not be rotated.",
           "Assume every secret leaks eventually, and design for the aftermath. Short lifetimes, one credential per service rather than one shared everywhere, and scoped permissions all shrink what a leak costs. Scanning for committed secrets is worth having, and rotating anything a scanner finds is the only correct response, because a secret that reached a repository has reached everyone who cloned it.",
-          "Passwords are a separate problem with a settled answer. Hash them with an algorithm designed to be slow and memory-hard, Argon2id by preference, bcrypt or scrypt where it is not available, with a per-user salt that the algorithm handles for you. Never a fast general-purpose hash such as SHA-256: a modern graphics card tries billions of those a second, so the speed that makes it a good checksum makes it a poor password hash.",
+          "Passwords are a separate problem with a settled answer. Hash them with an algorithm designed to be slow and preferably memory-hard, Argon2id by preference, scrypt or bcrypt where it is not available, with a per-user salt that the algorithm handles for you. Never a fast general-purpose hash such as SHA-256: a modern graphics card tries billions of those a second, so the speed that makes it a good checksum makes it a poor password hash.",
           "Encryption in transit is table stakes and essentially free. Encryption at rest is worth less than people assume: it defends against a stolen disk and it satisfies an auditor, and it does nothing at all against an attacker holding valid application credentials, which is how data actually leaves. Field-level encryption for the few genuinely sensitive columns, with keys held separately, is the version that changes an attacker's outcome.",
           "Key management is the part that decides whether any of it holds. Keys in the same store as the data they protect are decoration. A key management service, an envelope scheme where a data key is encrypted by a master key, and a documented rotation path are the difference between encryption as a control and encryption as a checkbox. Finally, secrets leak through channels nobody calls a secret store: log lines, error messages, exception trackers, URL query strings, and the analytics tool watching the page. Redacting at the logging boundary, and keeping credentials out of URLs, closes the most common route, and it is cheaper than discovering a token in a third-party tool's search index.",
         ],
@@ -1925,7 +1925,7 @@ export const design2: Card[] = [
       {
         id: "leader-election",
         inPractice:
-          "etcd, ZooKeeper and Consul exist, do this correctly and have had their edge cases found by other people, which is the main argument against implementing it. etcd's own lease and election primitives are what Kubernetes uses to decide which controller manager is active, and that is the shape to copy: a coordination service decides who leads, and the resource being written to enforces it with a fencing token.",
+          "etcd, ZooKeeper and Consul exist, do this correctly and have had their edge cases found by other people, which is the main argument against implementing it. Kubernetes decides which controller manager is active with a Lease object in its API, which the holder keeps renewing and another instance takes over once it lapses. That is the lease idea in its plain form, and it carries no fencing token, so the shape to copy is the one this card describes: a coordination service decides who leads, and the resource being written to rejects stale tokens.",
         sources: [
           {
             label: "Kleppmann, How to do distributed locking",
@@ -1984,7 +1984,7 @@ export const design2: Card[] = [
           {
             prompt: "When is a database lease a reasonable substitute for etcd or ZooKeeper?",
             options: [
-              "When the elected work is idempotent, so a double leader is harmless",
+              "When the work is rare, so two leaders would almost never overlap",
               "When fencing tokens are enforced by the resource being written to",
               "When the lease duration exceeds the longest observed pause in production",
               "When there are fewer than five candidate nodes in the election",
@@ -2014,7 +2014,7 @@ export const design2: Card[] = [
       {
         id: "consensus",
         inPractice:
-          "Raft is what almost everything built since uses, and the list is worth knowing because it tells you where consensus actually sits in a real system: etcd, Consul and CockroachDB all run it, and in each case it decides metadata, membership and leadership rather than carrying the primary data path. Kubernetes stores its entire cluster state in etcd for that reason, and the state is small precisely because every write pays a quorum round trip.",
+          "Raft is what a great many newer systems use, and the list is worth knowing because it tells you where consensus sits in a real system. etcd and Consul run it for small, critical state, and Kubernetes stores its entire cluster state in etcd for that reason, a state that stays small precisely because every write pays a quorum round trip. CockroachDB is the counterexample that puts it on the data path, with one Raft group per range and a quorum round trip on every write, which is why where each range's replicas live matters so much.",
         diagram: {
           caption: "Any two majorities overlap, which is the entire proof",
           columns: [
@@ -2044,17 +2044,17 @@ export const design2: Card[] = [
         title: "Consensus: Raft and Paxos",
         level: "advanced",
         body: [
-          "Consensus is getting a group of nodes to agree on a value despite some of them failing or being unreachable. Paxos came first and is famously hard to reason about; Raft was designed for understandability, which is why it is what almost everything built since uses. Both give the same guarantee: one agreed sequence of decisions that survives a minority failing. The mechanism is a majority quorum. A value is committed once more than half the members have accepted it, which means two conflicting majorities cannot exist, because any two majorities of the same group overlap in at least one member. That overlap is the whole proof, and it is worth being able to state, because everything else in the algorithm is machinery serving it.",
+          "Consensus is getting a group of nodes to agree on a value despite some of them failing or being unreachable. Paxos came first and is famously hard to reason about; Raft was designed for understandability, which is why so many newer systems use it. Both give the same guarantee: one agreed sequence of decisions that survives a minority failing. The mechanism is a majority quorum. A value is committed once more than half the members have accepted it, which means two conflicting majorities cannot exist, because any two majorities of the same group overlap in at least one member. That overlap is the whole proof, and it is worth being able to state, because everything else in the algorithm is machinery serving it.",
           "Cluster sizing follows from arithmetic rather than from tradition. Tolerating f failures needs 2f+1 members, so 3 tolerates one and 5 tolerates two. Four members tolerate exactly one, the same as three, while costing an extra machine and an extra acknowledgement, which is why even sizes are avoided. The common explanation about avoiding tie votes is wrong: a majority of four is three, so a majority cannot tie.",
           "Raft's structure is worth knowing in outline because it explains the failure modes. One leader takes all writes and replicates them to followers; a term number increases with each election so stale leaders are recognisable; a follower that misses heartbeats becomes a candidate and asks for votes. Randomised election timeouts stop every follower standing at once, which is the same desynchronisation trick as jitter in a retry policy.",
           "The cost is a round trip to a quorum on every write, so consensus is correctness bought with latency, and the price is set by geography. A cluster inside one data centre pays a millisecond; one spanning continents pays the worst inter-region round trip on every single write, which is why global systems shard so that each shard's consensus group stays local rather than stretching one group across the world.",
-          "Finally, know what it is not for. Consensus is for metadata, membership, leadership, configuration, small critical state. Running your primary data path through a consensus group means every write pays quorum latency, which is why systems that need both usually keep a small consensus group deciding who may write and a fast replication path doing the writing.",
+          "Finally, know what it is not for. Consensus is classically for metadata, membership, leadership, configuration, small critical state. Running your primary data path through a consensus group means every write pays quorum latency, which is why many systems keep a small consensus group deciding who may write and a fast replication path doing the writing, and why those that do put consensus on the data path, as CockroachDB does, split it into many small groups rather than one large one.",
         ],
         why: "This is why you size clusters odd and why cross-region consensus is painful: a quorum spanning continents pays the worst inter-region latency on every write.",
         check: {
           prompt: "Why are consensus clusters usually 3 or 5 nodes rather than 4?",
           options: [
-            "An even cluster can split into equal halves, so neither side has a majority",
+            "Four members need a quorum of four, so any single failure halts writes",
             "Each extra node adds a round trip, so latency grows with the cluster size",
             "Fault tolerance is floor((n-1)/2), so 4 tolerates the same single failure as 3",
             "An odd size lets the leader break a tie with its own vote when votes are even",
@@ -2327,13 +2327,13 @@ export const design2: Card[] = [
           prompt: "Why is columnar storage faster for analytics?",
           options: [
             "A query touching three columns reads only those, not every row in full",
-            "Values in a column are alike, so they compress far better than mixed rows",
+            "Column stores index every column, so a lookup never has to scan",
             "Column stores keep the working set in memory, avoiding disk entirely",
             "Aggregates are precomputed per column at the time the data is written",
           ],
           correctIndex: 0,
           explain:
-            "Row storage forces you to read whole rows to reach three fields; columnar reads only what the query names, which on a wide table is a large multiple less IO. Compression is the honourable second answer and it is real, like values sit together and compress hard, but it multiplies a win that column pruning already delivered.",
+            "Row storage forces you to read whole rows to reach three fields; columnar reads only what the query names, which on a wide table is a large multiple less IO. Compression is a real second benefit, since like values sit together and compress hard, but it multiplies a win that column pruning already delivered.",
         },
         checks: [
           {
@@ -2507,7 +2507,7 @@ export const design2: Card[] = [
           ],
           correctIndex: 1,
           explain:
-            "Polling an updated_at column misses deletes and every intermediate state, and adds query load to the primary. The log has all of it, already in commit order. It does not read uncommitted data, the log is written at commit, and it does not deliver exactly once, so consumers still need to be idempotent.",
+            "Polling an updated_at column misses deletes and every intermediate state, and adds query load to the primary. The log has all of it, already in commit order. It does not read uncommitted data, because the log reader emits a transaction's changes only once it commits, and it does not deliver exactly once, so consumers still need to be idempotent.",
         },
         checks: [
           {

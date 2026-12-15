@@ -1892,8 +1892,7 @@ export const caseStudies: Card[] = [
             { from: "srv", to: "s", label: "one tick, after storing" },
             { from: "q", to: "push", label: "on reconnect" },
             { from: "push", to: "r" },
-            { from: "r", to: "srv", label: "delivered, two ticks", async: true },
-            { from: "r", to: "srv", label: "read, blue ticks", async: true },
+            { from: "r", to: "srv", label: "two ticks, then blue", async: true },
           ],
         },
         check: {

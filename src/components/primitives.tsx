@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Reveal } from "./Reveal";
 import { SPRING } from "@/lib/motion";
 import { identity } from "@/data/content";
+import { trackClick } from "@/lib/hooks";
 
 export function Kicker({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("eyebrow", className)}>{children}</div>;
@@ -275,6 +276,7 @@ export function IndexItem({
   summary,
   meta,
   tone,
+  event,
 }: {
   kicker?: string;
   title: string;
@@ -283,6 +285,7 @@ export function IndexItem({
   summary?: string;
   meta?: ReactNode;
   tone?: string;
+  event?: string;
 }) {
   const body = (
     <span className="sm:grid sm:grid-cols-[minmax(0,1fr)_180px] sm:gap-24 md:gap-40 sm:items-baseline">
@@ -306,7 +309,14 @@ export function IndexItem({
     );
   }
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={shell} style={style}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={shell}
+      style={style}
+      onClick={() => trackClick(event ?? "outbound_click", { title })}
+    >
       {body}
       <span className="sr-only"> (opens in a new tab)</span>
     </a>
@@ -374,7 +384,11 @@ export function SiteFooter() {
       <div className="shell py-32 grid gap-24 md:grid-cols-3 sans text-t3 text-text-lo">
         <div>
           <div className="eyebrow mb-8">Contact</div>
-          <a href={`mailto:${identity.email}`} className="link-underline min-h-[44px] min-w-[44px] inline-flex items-center">
+          <a
+            href={`mailto:${identity.email}`}
+            className="link-underline min-h-[44px] min-w-[44px] inline-flex items-center"
+            onClick={() => trackClick("contact_click", { target: "email-footer" })}
+          >
             {identity.email}
           </a>
         </div>
@@ -385,6 +399,7 @@ export function SiteFooter() {
             target="_blank"
             rel="noopener noreferrer"
             className="link-underline min-h-[44px] min-w-[44px] inline-flex items-center"
+            onClick={() => trackClick("contact_click", { target: "linkedin-footer" })}
           >
             LinkedIn
           </a>

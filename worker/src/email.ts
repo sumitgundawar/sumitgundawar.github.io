@@ -127,13 +127,15 @@ export interface ReportData {
   sources: { source: string; visitors: number }[];
   audience: { dimension: string; value: string; visitors: number }[];
   days: number;
+  degraded?: boolean;
 }
 
 function dur(s: number | null): string {
   if (s === null || !Number.isFinite(s)) return "n/a";
-  if (s < 60) return `${Math.round(s)}s`;
-  const m = Math.floor(s / 60);
-  const rest = Math.round(s % 60);
+  const total = Math.round(s);
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const rest = total % 60;
   return rest ? `${m}m ${rest}s` : `${m}m`;
 }
 
@@ -224,7 +226,7 @@ export function renderReportEmail(d: ReportData): string {
     </td></tr>`
       : "";
 
-  const empty = d.digest.every((m) => m.current_period === 0);
+  const empty = d.digest.length > 0 && d.digest.every((m) => m.current_period === 0);
 
   const s = d.shape[0];
   const shapeRows = s
@@ -282,9 +284,9 @@ export function renderReportEmail(d: ReportData): string {
       </table>
     </td></tr>`,
 
-    empty
+    empty || d.degraded
       ? `<tr><td style="padding:20px ${PAD}px 0 ${PAD}px;font-family:${SANS};font-size:13px;color:${WARN};">
-           No traffic recorded this period. If that is unexpected, the tracking call is the thing to check before the numbers.
+           ${d.degraded ? "Some of this report could not be read from the database, so the numbers below are incomplete rather than low." : "No traffic recorded this period. If that is unexpected, the tracking call is the thing to check before the numbers."}
          </td></tr>`
       : "",
 
@@ -307,6 +309,54 @@ export function renderReportEmail(d: ReportData): string {
     footer:
       "Measured by the site itself. No personal data stored, and no third party involved in these numbers.",
   });
+}
+
+export function renderConfirmEmail(opts: { site: string; confirm: string }): string {
+  const { site, confirm } = opts;
+  const host = site.replace(/^https?:\/\//, "");
+
+  const body = [
+    block(heading("One click and you are on the list.")),
+    block(
+      para(
+        "Somebody entered this address to subscribe to my notes on building systems that survive production. If that was you, confirm it below and nothing else is needed.",
+      ) +
+        para("If it was not you, ignore this. No list was joined, and this address will not be written to again."),
+      14,
+    ),
+    block(
+      `<div style="font-size:16px;line-height:1.6;"><a href="${esc(confirm)}" style="color:${ACCENT};font-weight:600;">Confirm this address</a></div>` +
+        `<div style="font-size:13px;line-height:1.6;color:${DIM};padding-top:10px;">Or paste this into a browser: ${esc(confirm)}</div>`,
+      24,
+    ),
+  ].join("");
+
+  return shell({
+    preheader: "Confirm your address to finish subscribing. If this was not you, ignore it.",
+    title: "Confirm your subscription",
+    eyebrow: "Newsletter",
+    body,
+    footer:
+      `Sumit Gundawar, London, United Kingdom<br>` +
+      `This address was entered at ${link(site, host)}. Nothing is sent until it is confirmed, and no further mail goes to this address if it is not.`,
+  });
+}
+
+export function renderConfirmText(opts: { site: string; confirm: string }): string {
+  const host = opts.site.replace(/^https?:\/\//, "");
+  return [
+    "One click and you are on the list.",
+    "",
+    "Somebody entered this address to subscribe to my notes on building systems",
+    "that survive production. If that was you, confirm it with the link below.",
+    "",
+    `  ${opts.confirm}`,
+    "",
+    "If it was not you, ignore this. No list was joined, and this address will not",
+    "be written to again.",
+    "",
+    `Entered at ${host}.`,
+  ].join("\n");
 }
 
 export function renderWelcomeEmail(opts: { site: string; unsubscribe: string }): string {

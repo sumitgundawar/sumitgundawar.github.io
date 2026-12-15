@@ -16,10 +16,12 @@ const LOADERS: Record<GroupName, () => Promise<{ default?: Card[] } & Record<str
   companies: () => import("./companies"),
   security: () => import("./security"),
   dissections: () => import("./dissections"),
+  dissections2: () => import("./dissections2"),
   systems: () => import("./systems"),
   aiSystems: () => import("./aiSystems"),
   osKernel: () => import("./osKernel"),
   reliability: () => import("./reliability"),
+  concepts: () => import("./concepts"),
 };
 
 const loaded = new Map<string, Card[]>();

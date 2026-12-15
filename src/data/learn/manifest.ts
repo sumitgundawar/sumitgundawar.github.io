@@ -1907,7 +1907,7 @@ export const manifest: CardMeta[] = [
     "topics": [
       {
         "id": "the-common-pool",
-        "title": "The same thirty questions",
+        "title": "The same dozen questions",
         "level": "advanced"
       },
       {
@@ -2220,6 +2220,167 @@ export const manifest: CardMeta[] = [
       {
         "id": "mas-spikes-and-laggards",
         "title": "Two failures left, and the honest list of what is unsolved",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "deliveroo-dispatcher",
+    "title": "Deliveroo: moving the dispatcher off Postgres without losing order",
+    "summary": "How Deliveroo moved its rider-dispatch store from PostgreSQL to DynamoDB: the prefixed single-table keys, the write-sharded index, and the version attribute that replaced a database timestamp, plus what the post never measures.",
+    "track": "dissection",
+    "group": "dissections2",
+    "topics": [
+      {
+        "id": "dlv-limits",
+        "title": "What pushed the Dispatcher off PostgreSQL, and what the post never measures",
+        "level": "intermediate"
+      },
+      {
+        "id": "dlv-buytime",
+        "title": "Why upgrade PostgreSQL before leaving it?",
+        "level": "intermediate"
+      },
+      {
+        "id": "dlv-keys",
+        "title": "One table, prefixed keys: what the primary key allows and forbids",
+        "level": "advanced"
+      },
+      {
+        "id": "dlv-gsi",
+        "title": "Why the sub-area was the wrong partition key for the index",
+        "level": "advanced"
+      },
+      {
+        "id": "dlv-unique",
+        "title": "How do you allow one pickup per rider without a unique index?",
+        "level": "advanced"
+      },
+      {
+        "id": "dlv-ordering",
+        "title": "The version attribute: what ordering it restores and what it cannot",
+        "level": "advanced"
+      },
+      {
+        "id": "dlv-claims",
+        "title": "What the conclusion claims, and what the post gives no number for",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "deliveroo-spot",
+    "title": "Deliveroo: running on machines that can be taken away",
+    "summary": "How Deliveroo put Spot capacity under ECS services: what a workload must promise first, how a per-service strategy and a placement score steer the mix, and why it stopped at 5 to 10 percent per cluster.",
+    "track": "dissection",
+    "group": "dissections2",
+    "topics": [
+      {
+        "id": "deliveroo-spot-bargain",
+        "title": "What is being sold when capacity can be taken back?",
+        "level": "beginner"
+      },
+      {
+        "id": "deliveroo-spot-eligibility",
+        "title": "Which services are allowed to be evicted?",
+        "level": "intermediate"
+      },
+      {
+        "id": "deliveroo-spot-mechanics",
+        "title": "How does a service end up half on Spot?",
+        "level": "intermediate"
+      },
+      {
+        "id": "deliveroo-spot-correlation",
+        "title": "Why does one reclaim become many?",
+        "level": "advanced"
+      },
+      {
+        "id": "deliveroo-spot-accounting",
+        "title": "What did the saving actually cost to get?",
+        "level": "intermediate"
+      },
+      {
+        "id": "deliveroo-spot-exclusions",
+        "title": "What stays on On-Demand, and when does Spot switch off?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "flyio-corrosion",
+    "title": "Fly.io: gossiping state across a global fleet",
+    "summary": "Why Fly.io replaced Consul with Corrosion, a gossiped SQLite database using cr-sqlite, what its last-write-wins merge gives up, and the outages that taught them to shrink the blast radius.",
+    "track": "dissection",
+    "group": "dissections2",
+    "topics": [
+      {
+        "id": "flyio-source-of-truth",
+        "title": "Why does a routing table need a global view when the scheduler does not?",
+        "level": "intermediate"
+      },
+      {
+        "id": "flyio-no-consensus",
+        "title": "What was the Consul cluster paying for that the platform never needed?",
+        "level": "advanced"
+      },
+      {
+        "id": "flyio-swim-quic",
+        "title": "How does one SQLite write reach every proxy in seconds?",
+        "level": "intermediate"
+      },
+      {
+        "id": "flyio-lww-crdt",
+        "title": "What does last-write-wins on logical timestamps give up?",
+        "level": "advanced"
+      },
+      {
+        "id": "flyio-failure-stories",
+        "title": "How did a distributed system turn one bug into a fleet-wide outage?",
+        "level": "advanced"
+      },
+      {
+        "id": "flyio-honest-accounting",
+        "title": "What does Fly.io admit it got wrong, and what is it unwinding?",
+        "level": "advanced"
+      }
+    ]
+  },
+  {
+    "id": "tigerbeetle-dst",
+    "title": "TigerBeetle: testing a database by simulating the world",
+    "summary": "Why hand-written tests cannot find distributed storage bugs, what a seeded simulator needs from the system, what protocol-aware adds, and where the technique stops. It refuses to credit TigerBeetle with the idea.",
+    "track": "dissection",
+    "group": "dissections2",
+    "topics": [
+      {
+        "id": "tb-interleavings",
+        "title": "Why can no hand-written suite find the bugs that matter in a replicated store?",
+        "level": "intermediate"
+      },
+      {
+        "id": "tb-seed",
+        "title": "What does a single seed actually buy?",
+        "level": "intermediate"
+      },
+      {
+        "id": "tb-designed-in",
+        "title": "What must a system give up before it can be simulated at all?",
+        "level": "advanced"
+      },
+      {
+        "id": "tb-protocol-aware",
+        "title": "What changes when the simulator understands the consensus protocol?",
+        "level": "advanced"
+      },
+      {
+        "id": "tb-oracle",
+        "title": "How is a million simulated hours judged correct?",
+        "level": "advanced"
+      },
+      {
+        "id": "tb-limits",
+        "title": "What does simulation still not catch, and what did the post leave open?",
         "level": "advanced"
       }
     ]
@@ -2685,8 +2846,159 @@ export const manifest: CardMeta[] = [
         "level": "advanced"
       }
     ]
+  },
+  {
+    "id": "streaming",
+    "title": "Stream processing and the trouble with time",
+    "summary": "The log as a replayable store, why event time and watermarks make streaming hard, where checkpointed state lives and grows, what exactly-once really covers, and when a scheduled batch job is the better answer.",
+    "track": "design",
+    "group": "concepts",
+    "topics": [
+      {
+        "id": "stream-log-as-truth",
+        "title": "What changes when the log is the store and consumers own their position?",
+        "level": "advanced"
+      },
+      {
+        "id": "stream-event-time",
+        "title": "Why does one clock give a plausible answer and the other a correct one?",
+        "level": "advanced"
+      },
+      {
+        "id": "stream-watermarks",
+        "title": "What is a watermark actually promising, and who pays when it is wrong?",
+        "level": "advanced"
+      },
+      {
+        "id": "stream-state",
+        "title": "Where does a running aggregate live, and what stops it growing forever?",
+        "level": "advanced"
+      },
+      {
+        "id": "stream-exactly-once",
+        "title": "Exactly once of what, and exactly where does the guarantee end?",
+        "level": "advanced"
+      },
+      {
+        "id": "stream-vs-batch",
+        "title": "When is a nightly job both simpler and more correct than a stream?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "data-modelling",
+    "title": "Schemas you will not regret in two years",
+    "summary": "The modelling decisions that are cheap on day one and ruinous to reverse: keys, time, deletion, evolution, duplication and constraints, with the engine each behaviour belongs to and the legal limit on keeping data.",
+    "track": "foundations",
+    "group": "concepts",
+    "topics": [
+      {
+        "id": "dm-identity",
+        "title": "Why is the primary key the decision you can least take back?",
+        "level": "intermediate"
+      },
+      {
+        "id": "dm-temporal",
+        "title": "When did it happen, and when did the database find out?",
+        "level": "advanced"
+      },
+      {
+        "id": "dm-soft-delete",
+        "title": "Is a deleted flag ever really a delete?",
+        "level": "intermediate"
+      },
+      {
+        "id": "dm-evolution",
+        "title": "Is a schema change an event or a period of overlap?",
+        "level": "advanced"
+      },
+      {
+        "id": "dm-denormalise",
+        "title": "Who is the authority when two copies of a fact disagree?",
+        "level": "advanced"
+      },
+      {
+        "id": "dm-constraints",
+        "title": "Why not enforce every rule in application code?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "performance",
+    "title": "Performance work that survives contact with production",
+    "summary": "How to find where time goes without guessing: what each instrument can and cannot answer, how benchmarks lie, Amdahl's arithmetic, the USE method, queueing limits, and why a load test can pass and production still fail.",
+    "track": "practice",
+    "group": "concepts",
+    "topics": [
+      {
+        "id": "perf-measure-first",
+        "title": "Why is the code you suspect almost never the code that is slow?",
+        "level": "intermediate"
+      },
+      {
+        "id": "perf-benchmark-lies",
+        "title": "How does a benchmark report a number that is physically impossible?",
+        "level": "advanced"
+      },
+      {
+        "id": "perf-amdahl",
+        "title": "Why does making the fast part ten times faster change almost nothing?",
+        "level": "intermediate"
+      },
+      {
+        "id": "perf-use-method",
+        "title": "What replaces guessing when a system is slow and nobody knows why?",
+        "level": "advanced"
+      },
+      {
+        "id": "perf-queueing",
+        "title": "Why does latency blow up long before a server is fully busy?",
+        "level": "advanced"
+      },
+      {
+        "id": "perf-capacity",
+        "title": "What can a load test that passes still fail to tell you?",
+        "level": "intermediate"
+      }
+    ]
+  },
+  {
+    "id": "web-performance",
+    "title": "What actually makes a page feel slow",
+    "summary": "What the browser does with the bytes it receives: the three current vitals and their thresholds, the blocking rules of the rendering path, the true cost of script, and why lab scores and field scores disagree.",
+    "track": "design",
+    "group": "concepts",
+    "topics": [
+      {
+        "id": "wp-vitals",
+        "title": "Which three numbers decide whether a page passes?",
+        "level": "intermediate"
+      },
+      {
+        "id": "wp-critical-path",
+        "title": "Why does one tag in the head delay every paint?",
+        "level": "advanced"
+      },
+      {
+        "id": "wp-javascript-cost",
+        "title": "Why is a megabyte of script worse than a megabyte of image?",
+        "level": "advanced"
+      },
+      {
+        "id": "wp-images-fonts",
+        "title": "What do images and fonts cost beyond their bytes?",
+        "level": "intermediate"
+      },
+      {
+        "id": "wp-measure",
+        "title": "Why does the lab score pass while real users fail?",
+        "level": "advanced"
+      }
+    ]
   }
 ];
 
-export const topicCount = 399;
-export const cardCount = 76;
+export const topicCount = 447;
+export const cardCount = 84;

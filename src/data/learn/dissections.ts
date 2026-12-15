@@ -11,7 +11,7 @@ export const dissections: Card[] = [
       title: "Git at any scale",
       url: "https://cursor.com/blog/git-at-any-scale",
       publisher: "Cursor",
-      published: "2026-08-17",
+      published: "2026-08-18",
       note: "A rare thing: a storage design explained by someone who has maintained Git internals, with throughput numbers attached and the previous generation's architecture described fairly rather than as a foil.",
     },
     topics: [
@@ -125,8 +125,8 @@ export const dissections: Card[] = [
         title: "GitHub's answer, and the wall it reaches",
         level: "advanced",
         body: [
-          "GitHub's system, Spokes, has been the industry reference since around 2013, and the article is fair to it: its three central choices were correct for the problem as it stood. Replicate at the packfile level rather than trying to distribute Git itself, so ordinary Git tooling keeps working. Keep each replica as a real Git repository on local NVMe, so reads have the access pattern Git expects. And hold the replicas strongly consistent with three-phase commit, so a push is either everywhere or nowhere.",
-          "Three-phase commit is worth understanding rather than treating as a label, because its cost is the whole reason for the article. A coordinator asks every replica whether it can accept the push, waits for all of them to say yes, tells them to prepare, waits again, then tells them to commit. Every phase waits for every participant, which means the latency of a push is set by the slowest replica in the set, not the median and not the fastest.",
+          "GitHub's system, Spokes, has been the industry reference since around 2013, and the article is fair to it: its three central choices were correct for the problem as it stood. Replicate at the packfile level rather than trying to distribute Git itself, so ordinary Git tooling keeps working. Keep each replica as a real Git repository on local NVMe, so reads have the access pattern Git expects. And hold the replicas consistent with three-phase commit, so a push is accepted only once a majority of them acknowledge it.",
+          "Three-phase commit is worth understanding rather than treating as a label, because its cost is the whole reason for the article. A coordinator asks the replicas whether they can accept the push, collects their votes, tells them to prepare, waits again, then tells them to commit. Each step is bound by the slowest server in the cluster, which means the latency of a push is set by the slowest replica in the set, not the median and not the fastest.",
           "That gives the architecture a property nobody wants: adding replicas makes writes worse. Three is the standard set, and three is plenty for a repository whose readers are humans. It is not plenty for a large enterprise monorepo whose readers are continuous integration jobs, where the read load is enormous and would happily be spread over dozens of machines. But going from three replicas to twelve means every push waits on twelve, so the thing that would fix reads directly damages writes. Read capacity and write throughput are coupled by the consistency protocol, and the coupling has the wrong sign.",
           "There is a second cost that is operational rather than architectural, and the article's phrase for it is the memorable one: the repositories are pets rather than cattle. Because a replica holds state that exists nowhere else in a directly usable form, the system has to know exactly which machines hold which repository, keep that mapping in an external database, and continuously check that each replica is healthy and in agreement. Every one of those is a component that can be wrong, and a stale mapping is a repository nobody can find.",
           "None of this is a design error. It is what happens when a set of correct decisions meets a load nobody was designing for, which in this case is two loads at once: monorepos whose CI fan-out wants many more readers than three, and a newer shape entirely, millions of small repositories created by agents, where the per-repository overhead of tracking and health-checking a pet dominates everything else about them.",
@@ -218,7 +218,7 @@ export const dissections: Card[] = [
           {
             label: "GitHub Engineering, Stretching Spokes",
             url: "https://github.blog/engineering/infrastructure/stretching-spokes/",
-            supports: "GitHub's own account of Spokes as a three-replica, strongly consistent repository replication system operating at the packfile level.",
+            supports: "GitHub's own account of Spokes as a Git-level replication system that uses three-phase commit to update its replicas and guarantees a quorum on every write.",
           },
         ],
       },
@@ -231,13 +231,13 @@ export const dissections: Card[] = [
           "That is a familiar move with an unfamiliar substrate. A database's write-ahead log records the intention before the change is applied, so recovery is a matter of replaying it; here the same idea is applied across machines rather than across a crash, so a machine that has fallen behind is not repaired, it simply replays. What makes it possible at all is that object storage acquired the one primitive the design needs.",
           "That primitive is an atomic compare-and-swap.",
           "S3 now supports conditional writes: put this object only if it does not already exist, or only if its current version matches the one I read. That turns appending to the log into a race that exactly one participant wins, which is the ordering the mutable half of Git needs. So the consensus that Spokes ran between its own replicas is delegated to the object store, which already provides it, rather than being implemented and operated.",
-          "The consistency claim that follows is unusually strong for something built this way, and the article states it plainly: no push is acknowledged until it has been fully persisted, all pushes are linearizable through those atomic operations, and every view of every repository is fully consistent. The order in that first clause is the important part. Persist, then acknowledge, which is the same discipline as a messaging server that stores a message before sending the tick, and for the same reason: the window between accepting and durably storing is the window in which a crash loses something the client believes is safe.",
+          "The consistency claim that follows is unusually strong for something built this way, and the article states it plainly: no push is acknowledged until it has been fully persisted, all pushes are linearizable, through a reference transaction on a local copy and an atomic update of the log, and every view of every repository is fully consistent. The order in that first clause is the important part. Persist, then acknowledge, which is the same discipline as a messaging server that stores a message before sending the tick, and for the same reason: the window between accepting and durably storing is the window in which a crash loses something the client believes is safe.",
           "The price is a round trip to object storage in the write path, and it is worth being clear that this is a real cost rather than a free lunch. What it buys is that durability and ordering both come from a service whose availability and durability are somebody else's problem, at eleven nines, with no cluster of your own to keep in agreement. For a workload where pushes are frequent but not latency-critical in the way a database commit is, that is an excellent trade, and the throughput numbers later in the piece are what make the case.",
         ],
         why:
           "The interesting move is not using object storage for bulk data, which everyone does, but making it the authority for ordering. That is only possible because conditional writes give a compare-and-swap, and it is what removes the consensus protocol from the system entirely: the ordering exists, and no cluster of yours has to agree on it. Delegating the hard guarantee to a service that already provides it is usually cheaper than implementing it, and until conditional writes existed this particular delegation was not available.",
         inPractice:
-          "The same conditional-write primitive is what the open table formats now build on. Iceberg and Delta both need exactly one writer to win when advancing a table's current snapshot pointer, and both moved to compare-and-swap on object storage rather than depending on an external catalogue to serialise it. The pattern is worth recognising: an append-only log plus one atomically swapped pointer is enough to give a shared mutable thing a total order.",
+          "The same conditional-write primitive is what object-store table formats are now starting to use. Iceberg and Delta both need exactly one writer to win when advancing a table's current pointer, and conditional writes make it possible to do that without an external lock service. The pattern is worth recognising: an append-only log plus one atomically swapped pointer is enough to give a shared mutable thing a total order.",
         diagram: {
           caption: "The log in the bucket is the truth, and one writer wins the swap",
           columns: [
@@ -621,7 +621,7 @@ export const dissections: Card[] = [
         body: [
           "The measurements are what turn the argument into evidence, and there are three worth holding. On S3 Standard the system sustains up to 120 pushes per second while simultaneously compacting and replicating the compacted data to every other node. On S3 Express One Zone, the lower-latency variant, it exceeds 300 pushes per second. And stress testing showed linear scaling for reads up to 100 replicas with no regression in push throughput at all.",
           "That third number is the claim the whole architecture was built to make. In the consensus design, replicas and push throughput were coupled by the protocol, so reads could only be scaled by making writes worse. Here they are independent, and the measurement says so: a hundredfold increase in read capacity for no measurable write cost. Everything else in the design is machinery in service of that one property.",
-          "The second number is interesting for a different reason: what it says about where the limit now sits. Moving to faster storage roughly tripled push throughput and then stopped being the constraint, because the system became bottlenecked by the speed at which Git can compact the on-disk data. The bottleneck moved out of the storage layer and into Git itself, which is the honest sign that the storage problem has been solved as far as this design can solve it. Optimising the object store further would now buy nothing.",
+          "The second number is interesting for a different reason: what it says about where the limit now sits. Moving to faster storage raised push throughput by about two and a half times and then stopped being the constraint, because the system became bottlenecked by the speed at which Git can compact the on-disk data. The bottleneck moved out of the storage layer and into Git itself, which is the honest sign that the storage problem has been solved as far as this design can solve it. Optimising the object store further would now buy nothing.",
           "Compaction is also where the design gets one more benefit that is easy to skip past. Only the primary compacts, and the result is applied to both its on-disk repository and the log at once, so every other replica downloads the already-compacted packs from the object store rather than repacking the same data itself. The article's phrase for this is trading bandwidth for CPU, and it removes a genuine hazard from the previous generation, where repacking a large repository across several nodes was an availability risk on all of them at the same time.",
           "One last property is worth naming because it comes free and is the sort of thing you only appreciate after an incident. Every push is in the log, permanently, which means the system has a complete and authoritative record of what happened without any external database keeping it. The article notes this as what lets a Git bug be analysed and remediated retrospectively, and that is a genuine operational difference: the question of what state a repository was in last Tuesday is a lookup rather than an investigation.",
         ],
@@ -670,7 +670,7 @@ export const dissections: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Throughput roughly tripled and then stopped responding to storage improvements, which is the sign that the storage problem is solved as far as this design solves it. Further work on the object store would optimise something that is no longer the limit.",
+              "Throughput rose by about two and a half times and then stopped responding to storage improvements, which is the sign that the storage problem is solved as far as this design solves it. Further work on the object store would optimise something that is no longer the limit.",
           },
           {
             prompt: "Why does only the primary perform compaction?",
@@ -732,7 +732,8 @@ export const dissections: Card[] = [
         level: "intermediate",
         body: [
           "Start here, because the headline version of this story is wrong in a way that matters. The claim is that a proof was produced showing that the three-dimensional incompressible Navier-Stokes equations can develop a singularity in finite time, with a smooth forcing term applied. Not the unforced equations. The forcing term is in the statement, and leaving it out is the difference between a specific technical result and a claim about one of the seven Millennium Prize Problems.",
-          "The distinction is not a quibble, and the reason is in how the Clay Mathematics Institute wrote the problem. Fefferman's official description offers four statements, any one of which would qualify: two assert existence and smoothness, and two assert breakdown. The breakdown statements permit a forcing term subject to decay conditions, which is why this result targets those rather than being outside the problem entirely. So the honest description is that it addresses a recognised route to the prize, and whether the formal statement satisfies the conditions Fefferman specified is exactly what is under review.",
+          "The distinction is not a quibble, and the reason is in how the Clay Mathematics Institute wrote the problem. Fefferman's official description offers four statements, any one of which would qualify: two assert existence and smoothness, and two assert breakdown. The breakdown statements permit a forcing term subject to decay conditions, which is why this result targets those rather than being outside the problem entirely. So the honest description is that it addresses a recognised route to the prize, and on the letter of statement C that reading is not itself seriously contested, and whether the formalisation states the route faithfully is the separate question the Lean topic returns to.",
+          "The substantive dispute is about significance rather than wording. Luis Silvestre of the University of Chicago, quoted by Scientific American, put it as 'The Clay problem is settled, but the main problem for the Navier-Stokes equations is not', because most research has concerned the unforced equations. Diego Cordoba answers that all fluids we know of are under some kind of external force, so the forced setting is not artificial. Scientific American also reports that three mathematicians have posted a proof that the blowup disappears if the force is removed, so OpenAI's method cannot be extended to the unforced problem. Whether the result counts as the Millennium Problem therefore turns on a judgement about what the problem was meant to ask, which the Clay rules leave to the community over their two years.",
           "OpenAI is explicit that it does not intend to claim the prize, and the process explains why that is not modesty. The Clay rules require publication in a peer-reviewed mathematics journal, followed by at least two years, followed by general acceptance in the community. None of those has happened. A published manuscript and a machine-checked formalisation are evidence offered for scrutiny, and the scrutiny is the part that has not begun.",
           "What was published is a manuscript of around 166 pages, titled after finite-time blowup, together with a formalisation in Lean. That is a substantially more checkable artefact than a claim on its own, and it is the right thing to have released. It is also not the same as a verified solution to the Millennium Problem, and the gap between those two things is the subject of the last topic in this card.",
           "The reason to open a technical dissection with a section on framing is that this is the engineering lesson, not a disclaimer attached to one. A system that produces a result also produces a claim about that result, and the claim is where almost all of the failures live: too strong, insufficiently scoped, or stated in a way that invites a reader to hear something the evidence does not support. Getting the scope of a claim right is part of the work, and it is the part that is easiest to skip when the result is exciting.",
@@ -840,11 +841,11 @@ export const dissections: Card[] = [
           "Both of those are the obvious engineering answer to the obvious problem, which is that a flat population of ten thousand communicating peers is not a system, it is a broadcast storm.",
           "Communication cost between n participants who can all talk to each other grows with the square of n, so ten thousand peers is on the order of fifty million possible channels and no useful signal in any of them. Partitioning into groups makes the cost linear in the number of groups and quadratic only within one, which is the same argument as sharding, and the same argument as a service mesh preferring a hierarchy to a full graph.",
           "Cross-group communication then needs a deliberate mechanism, and the account names one: Codex was used to consolidate promising intermediate ideas from different groups. That is a reduce step. Groups explore independently, something reads across them and pulls out what is worth propagating, and the result seeds further work. It is map-reduce with a language model as the reducer, and the shape is much older than the tooling.",
-          "There is an earlier phase reported that is more instructive than the headline, because it shows the resource allocation being managed rather than simply spent. Nearly a hundred agents worked for about fifty hours on the related Euler equations before resources were redirected. That is a bet placed, evaluated and abandoned, which is what a search over an expensive space has to look like: run cheap exploratory arms, decide, and concentrate the budget on the one that is moving.",
+          "There is an earlier phase reported that is more instructive than the headline, because it shows the resource allocation being managed rather than simply spent. Nearly a hundred agents worked for about fifty hours on the related Euler equations before resources were redirected. That is a bet placed, won and then built on: OpenAI says the arm produced a disproof of regularity for the Euler equations, agents were moved over from other problems, and the result was handed to the Navier-Stokes agents as a starting point. It is what a search over an expensive space has to look like: run cheap exploratory arms, decide, and concentrate the budget on the one that is moving.",
           "The timeline gives the whole thing a scale. Training of the model began on 28 August, agents were launched on 1 September, and the result was reached on 5 September, about 88 hours after the first agents started. Then a further 17 hours of formalisation and checking. So the compute is enormous and the wall-clock is four days, which is the trade being demonstrated: an embarrassingly parallel search converts money into elapsed time at a rate no individual can match.",
         ],
         why:
-          "Partitioning with scoped communication is the load-bearing decision, because all-to-all messaging between ten thousand participants is quadratic and produces no usable signal. Groups make the exploration parallel and the coordination affordable, and a separate consolidation step is then required to move an insight between them. The earlier hundred-agent arm that was abandoned after fifty hours is the part worth copying: an expensive search needs explicit reallocation, not just scale.",
+          "Partitioning with scoped communication is the load-bearing decision, because all-to-all messaging between ten thousand participants is quadratic and produces no usable signal. Groups make the exploration parallel and the coordination affordable, and a separate consolidation step is then required to move an insight between them. The earlier hundred-agent arm, which succeeded after fifty hours and seeded the larger run, is the part worth copying: an expensive search needs explicit reallocation, not just scale.",
         inPractice:
           "The topology is the one every large-scale search converges on, whichever era it belongs to. Genetic algorithms use island models with occasional migration for the same reason: fully mixed populations lose diversity and cost too much to synchronise. Distributed hyperparameter search runs independent trials with a scheduler that kills the unpromising ones, which is the same reallocation decision. The scoped-communication-plus-consolidation shape is not novel here, and that is what makes it credible.",
         diagram: {
@@ -859,7 +860,7 @@ export const dissections: Card[] = [
             ],
             [{ id: "cons", label: "Consolidation", sub: "Codex reads across groups", kind: "edge" }],
             [
-              { id: "euler", label: "Euler arm abandoned", sub: "~100 agents, ~50 hours", kind: "external", alternative: true },
+              { id: "euler", label: "Euler arm succeeded", sub: "~100 agents, ~50 hours", kind: "external", alternative: true },
               { id: "res", label: "Result at 88 hours", sub: "then 17 hours in Lean", kind: "external" },
             ],
           ],
@@ -871,7 +872,7 @@ export const dissections: Card[] = [
             { from: "g1", to: "cons", label: "promising ideas" },
             { from: "g2", to: "cons", label: "promising ideas" },
             { from: "cons", to: "res", label: "seeds further work" },
-            { from: "cons", to: "euler", label: "budget redirected", async: true },
+            { from: "cons", to: "euler", label: "result handed on", async: true },
           ],
         },
         check: {
@@ -900,16 +901,16 @@ export const dissections: Card[] = [
               "The account describes Codex being used to consolidate promising intermediate ideas from different groups. That is a reduce step: explore independently, read across, propagate what is worth propagating, and seed further work with it.",
           },
           {
-            prompt: "What does the abandoned Euler arm demonstrate?",
+            prompt: "What does the earlier Euler arm demonstrate about the search?",
             options: [
-              "Budget being reallocated deliberately rather than merely spent",
+              "Budget being reallocated deliberately after a small arm succeeded",
               "That the Euler equations turned out to be the harder problem",
               "That a hundred agents is too few to make progress on anything",
               "That the model needed retraining before the work could continue",
             ],
             correctIndex: 0,
             explain:
-              "Nearly a hundred agents worked about fifty hours on the related problem before resources were redirected. An expensive search needs explicit reallocation: run cheap exploratory arms, evaluate, and concentrate the budget on whichever is moving.",
+              "Nearly a hundred agents worked about fifty hours on the related problem and produced a result, after which resources were redirected and the result was passed to the Navier-Stokes agents. An expensive search needs explicit reallocation: run cheap exploratory arms, evaluate, and concentrate the budget on whichever is moving.",
           },
           {
             prompt: "What does the four-day wall clock against enormous compute demonstrate?",
@@ -942,13 +943,13 @@ export const dissections: Card[] = [
         title: "2.7 million messages and 130 billion tokens",
         level: "advanced",
         body: [
-          "The reported figures are unusually specific and worth doing arithmetic on, because the arithmetic is where the intuition comes from. Across all of the mathematical problems attempted, the agents exchanged 4.9 million messages and generated roughly 300 billion output tokens. The Navier-Stokes work alone accounted for 2.7 million messages and approximately 130 billion output tokens. Divide those by the population and the picture sharpens considerably. Ten thousand agents and 2.7 million messages is about 270 messages per agent across the run. Ten thousand agents and 130 billion output tokens is about 13 million output tokens each. Over 88 hours that is roughly 150,000 output tokens per agent per hour, or on the order of 40 per second, sustained, per agent, for the better part of four days.",
+          "The reported figures are unusually specific and worth doing arithmetic on, because the arithmetic is where the intuition comes from. Across all of the mathematical problems attempted, the agents exchanged 4.9 million messages and generated roughly 300 billion output tokens. The Navier-Stokes work alone accounted for 2.7 million messages and approximately 130 billion output tokens. Divide those by the population and the picture sharpens considerably. Ten thousand agents and 2.7 million messages is about 270 messages per agent across the run. Ten thousand agents and 130 billion output tokens is about 13 million output tokens each. If all ten thousand agents had run for the whole 88 hours that would be roughly 40 output tokens per second each, but they did not: the early part of the window was the arm of nearly a hundred agents on the Euler equations, and OpenAI gives ten thousand only as an order of magnitude of concurrency, so the true per-agent rate is unknown and was probably higher while the full population was running.",
           "Two things follow from those numbers. The first is that this is not a chat workload, it is a batch compute workload that happens to be expressed in tokens, and it should be reasoned about the way any large batch job is: total throughput, cost per unit of work, and whether the result justified the spend. The second is that the message count is small relative to the token count, about 48,000 output tokens per message, which says the agents were producing substantial artefacts rather than conversing. That is the right shape. An agent population whose token budget goes into coordination rather than into work is a population doing very little.",
-          "The ratio between the two problems is also informative: Navier-Stokes took roughly 55 per cent of the messages and 43 per cent of the output tokens of the whole programme, so it was the largest single consumer but not the only one. That is what a portfolio looks like rather than a single bet, and it is consistent with the earlier arm being abandoned: several things were being tried and the accounting reflects it.",
+          "The ratio between the two problems is also informative: Navier-Stokes took roughly 55 per cent of the messages and 43 per cent of the output tokens of the whole programme, so it was the largest single consumer but not the only one. That is what a portfolio looks like rather than a single bet, and it is consistent with several problems being attempted in parallel: several things were being tried and the accounting reflects it.",
           "The honest caveat is that output tokens are not the cost. Input tokens are not reported, and in an agent system they usually dominate, because every step re-reads context, tool results and other agents' messages. A system generating 130 billion output tokens is plausibly reading many times that, which is why the public figure is a lower bound on the work rather than a measure of it. Anyone estimating the cost of something like this from the output count alone will be out by a large multiple, and the direction of the error is always the same.",
         ],
         why:
-          "The useful move is to divide the totals by the population, because the aggregates are unintuitive and the per-agent numbers are not: roughly 270 messages and 13 million output tokens each, which is about 40 output tokens per second sustained for four days. That reframes the run as a batch compute job rather than a conversation. The ratio matters too: 48,000 output tokens per message means the budget went into producing artefacts rather than into coordination, which is the shape a working agent population should have.",
+          "The useful move is to divide the totals by the population, because the aggregates are unintuitive and the per-agent numbers are not: roughly 270 messages and 13 million output tokens each, which would be about 40 output tokens per second if the whole population had run for all 88 hours, a figure to treat as a rough order of magnitude because the population was not constant. That reframes the run as a batch compute job rather than a conversation. The ratio matters too: 48,000 output tokens per message means the budget went into producing artefacts rather than into coordination, which is the shape a working agent population should have.",
         inPractice:
           "The lower-bound problem is the one to carry into any estimate. Output tokens are the visible number and input tokens are usually the larger one, because agent steps re-read context, tool output and each other's messages, and caching changes the price of that without removing it. Anyone sizing an agent system from a published output-token figure should expect to be low by a multiple, which is the same error as sizing a database from its write volume while ignoring reads.",
         diagram: {
@@ -958,7 +959,7 @@ export const dissections: Card[] = [
             [{ id: "ns", label: "Navier-Stokes", sub: "2.7M messages, ~130B tokens", kind: "data" }],
             [
               { id: "per", label: "Per agent", sub: "~270 messages, ~13M tokens", kind: "service" },
-              { id: "rate", label: "Per agent, per sec", sub: "~40 output tokens, for 88 hours", kind: "service" },
+              { id: "rate", label: "Per agent, per sec", sub: "~40 if all ran 88 hours", kind: "service" },
             ],
             [
               { id: "artefact", label: "~48k per message", sub: "producing, not chatting", kind: "external" },
@@ -968,7 +969,7 @@ export const dissections: Card[] = [
           edges: [
             { from: "total", to: "ns", label: "the largest single arm" },
             { from: "ns", to: "per", label: "divide by 10,000" },
-            { from: "per", to: "rate", label: "divide by 88 hours" },
+            { from: "per", to: "rate", label: "if sustained 88 hours" },
             { from: "per", to: "artefact", label: "tokens per message" },
             { from: "ns", to: "input", label: "a lower bound on the work" },
           ],
@@ -983,7 +984,7 @@ export const dissections: Card[] = [
           ],
           correctIndex: 0,
           explain:
-            "130 billion divided by ten thousand is 13 million each. Over 88 hours that is roughly 40 output tokens per second per agent, sustained, which is why this is better reasoned about as a batch compute job than as a conversation.",
+            "130 billion divided by ten thousand is 13 million each. Spread over 88 hours that would be roughly 40 output tokens per second per agent, but only as an order of magnitude since the population was not constant across the window, which is why this is better reasoned about as a batch compute job than as a conversation.",
         },
         checks: [
           {
@@ -1020,7 +1021,7 @@ export const dissections: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Navier-Stokes accounted for roughly 55 per cent of the messages and 43 per cent of the output tokens of the whole programme. Several things were being attempted, which is consistent with the earlier arm having been abandoned when it stopped looking promising.",
+              "Navier-Stokes accounted for roughly 55 per cent of the messages and 43 per cent of the output tokens of the whole programme. Several things were being attempted, which is consistent with several problems being attempted in parallel.",
           },
         ],
         sources: [
@@ -1138,7 +1139,7 @@ export const dissections: Card[] = [
           "What it does not establish is that the formal statement is the theorem anyone cares about.",
           "Between Fefferman's problem description and a Lean statement sits a translation, and the translation is done by humans and machines with no formal check of its own. Getting the function spaces right, the decay conditions right, the quantifiers in the right order, the notion of solution matching the one specified: each is an opportunity to formalise something adjacent to the intended claim and prove that instead. Nothing in the Lean toolchain can catch it, because the toolchain's job starts after the statement is written.",
           "So the verification is real and the gap is in a specific place, and naming that place is more useful than either dismissing the check or over-reading it. The proof is machine-verified. Whether the machine verified the right proposition is a question for mathematicians reading the statement, which is exactly what the review period exists for, and it is why the Lean artefact accelerates the scrutiny rather than replacing it.",
-          "Terence Tao's objection is aimed somewhere else again and is worth carrying, because it is about value rather than validity. The primary worth of mathematical work, on his framing, is the digestible insight rather than the fact that a problem is closed; if the search process remains a black box, its value to mathematics is close to zero. A verified proof that nobody can extract a technique from settles one question and teaches nothing, and for a field whose output is understanding rather than answers, that is a real deficiency rather than a philosophical complaint.",
+          "Terence Tao's objection is aimed somewhere else again and is worth carrying, because it is about value rather than validity. He has said that technically all the plot lines are resolved but most of the value of the experience was lost, called the dynamic one of frenetic competition, and quoted Thurston on the measure of mathematical success being whether it helps people understand and think more clearly. A verified proof that nobody can extract a technique from settles one question and teaches nothing, and for a field whose output is understanding rather than answers, that is a real deficiency rather than a philosophical complaint.",
         ],
         why:
           "A machine-checked proof closes the most likely failure mode of a long analytic argument, which is a gap nobody noticed, and leaves untouched the one nothing in the toolchain can check: whether the formalised statement is the intended one. That translation from an informal problem description into a formal statement is where the remaining risk lives, and knowing exactly where it lives is what makes the artefact useful rather than either conclusive or worthless.",
@@ -1192,14 +1193,14 @@ export const dissections: Card[] = [
           {
             prompt: "What is Tao's objection actually about?",
             options: [
-              "Value: a black-box search yields little insight for mathematics",
+              "Value: the result is verified but much of the insight was lost",
               "Validity: a machine-checked proof may still contain an error",
               "Priority: the same result was under development elsewhere",
               "Provenance: the training data may have included private work",
             ],
             correctIndex: 0,
             explain:
-              "His framing is that the worth of such work lies in the digestible insight rather than in a problem being closed, and that a search process which remains opaque has value close to zero. That is a complaint about what the field gains, not about whether the proof holds.",
+              "He has said the plot lines are technically resolved but most of the value of the experience was lost, and he draws on Thurston's view that mathematics exists to help people understand. That is a complaint about what the field gains, not about whether the proof holds.",
           },
           {
             prompt: "Which everyday verification has the same bounded scope?",
@@ -1221,6 +1222,11 @@ export const dissections: Card[] = [
             supports: "That a formalisation in Lean was produced and released alongside the written proof, and the reported further 17 hours spent formalising and checking it.",
           },
           {
+            label: "IBM Think, Will AI solve math too fast? Terence Tao on Navier-Stokes",
+            url: "https://www.ibm.com/think/news/will-ai-solve-math-too-fast-navier-stokes-terence-tao",
+            supports: "Tao's remarks that technically all the plot lines are resolved but most of the value of the experience was lost, and his citation of Thurston on mathematics as helping people understand.",
+          },
+          {
             label: "Lean: theorem proving in Lean 4",
             url: "https://leanprover.github.io/theorem_proving_in_lean4/",
             supports: "What a Lean check establishes: that a proof term inhabits the stated type, verified by a small trusted kernel, which is a statement about the formalised proposition rather than about its faithfulness to an informal one.",
@@ -1232,14 +1238,14 @@ export const dissections: Card[] = [
         title: "The disputes, and why provenance is an engineering problem",
         level: "advanced",
         body: [
-          "Two mathematicians, Tristan Buckmaster at NYU and Levent Alpöge, had spent months working with AI systems on a closely related line of research on forced Euler equations. The overlap in subject and timing produced a question about where OpenAI's result came from, and the question has not been resolved. Buckmaster has said plainly that he has not seen the proof and does not know what the model did or how it worked.",
-          "OpenAI's position, as reported, is that the model did not have access to their specific work before publication, while acknowledging that it cannot rule out that de-identified data contributed to training. Those two statements are compatible and the second is the significant one, because it is an admission about a system property rather than about an incident: if product data flows into training in de-identified form, then the question of whether a particular user's work influenced a particular output is not answerable, by construction.",
-          "That is what makes this an engineering topic rather than a news item. Provenance of inputs is a property you build in or lack permanently, and it cannot be reconstructed after the fact. The cached corpus discussed earlier is the good version: a frozen snapshot means the question of what the system could read has an answer. The training data is the bad version, not because anything improper is established, but because the pipeline was not designed to answer questions of this shape and so cannot answer them now.",
+          "Two mathematicians, Tristan Buckmaster at NYU and Levent Alpoge, then at Anthropic, had spent months working with AI systems on a closely related line of research on forced Euler equations. The overlap in subject and timing produced a question about where OpenAI's result came from, and the question has not been settled independently. Buckmaster has said plainly that he has not seen the proof and does not know what the model did or how it worked.",
+          "OpenAI's position is that its researchers and agents did not see the mathematicians' work until it was public and that no specific user data was accessed. Its first statement, as reported by VentureBeat rather than in the write-up itself, added that it could not rule out de-identified usage data having helped improve its models, while calling that unlikely. On 10 September it updated the account to say that an investigation found Buckmaster's Codex prompts from the two months before the announcement could not have influenced the system in any way, including through training. Buckmaster says he does not know whether his data was used and is not accusing anyone, and the investigation's finding has not been independently checked. The first statement is still the instructive one, because it describes a system property rather than an incident: if product data flows into training in de-identified form, then unless lineage was recorded, whether a particular user's work influenced a particular output rests on the developer's word.",
+          "That is what makes this an engineering topic rather than a news item. Provenance of inputs is a property you build in or lack permanently, and it cannot be reconstructed after the fact. The cached corpus discussed earlier is the good version: a frozen snapshot means the question of what the system could read has an answer. The training data is the weaker version, not because anything improper is established, but because a pipeline not designed to answer questions of this shape can only answer them by assertion.",
           "The priority dimension is separate and simpler. Two groups working the same problem is ordinary in mathematics and the discipline has machinery for it: preprints with dates, journal submission records, seminar talks. What is new is the possibility that one party's tooling saw the other's unpublished work, which the existing machinery has no answer for, because it was designed for a world where reading someone's drafts required them to hand them to you.",
           "The transferable rule is short and unpopular. If a system's outputs will be scrutinised for originality, the provenance of its inputs has to be a designed property with an audit trail, decided before the system runs. Everything else, including a completely honest denial, reduces to a claim that cannot be checked, and a claim that cannot be checked is worth very little precisely when it matters most. The cached internet in this same system shows that OpenAI knows how to do this; the training pipeline shows what it costs when a component was not built for the question later asked of it.",
         ],
         why:
-          "The admission that de-identified training data cannot be ruled out is a statement about the architecture, not about an incident: a pipeline that anonymises inputs cannot afterwards answer whether a specific person's work influenced a specific output. That is why provenance has to be designed in rather than investigated later. The same system shows both answers, since the frozen corpus makes what the agents could read a knowable fact and the training data does not.",
+          "OpenAI's hedge that de-identified usage data cannot be wholly ruled out, set beside its later finding that the specific prompts could not have mattered, shows the design point: a pipeline that anonymises inputs and keeps no lineage can only answer whether a specific person's work influenced a specific output by assertion. That is why provenance has to be designed in rather than investigated later. The same system shows both answers, since the frozen corpus makes what the agents could read a knowable fact and the training data does not.",
         inPractice:
           "The general requirement is a lineage trail: for any output, which inputs contributed and under what licence or consent. Data platforms have converged on this because regulators asked, and machine learning systems are being asked the same questions later and with weaker foundations. The practical test is whether you could answer, in writing, which customer data contributed to a given model artefact. If the answer needs an investigation, the property does not exist.",
         diagram: {
@@ -1318,7 +1324,7 @@ export const dissections: Card[] = [
           {
             label: "VentureBeat, OpenAI solves longstanding math problem with a 10,000-agent swarm",
             url: "https://venturebeat.com/technology/openai-solves-longstanding-math-problem-with-10-000-agent-swarm-but-cant-rule-out-benefitting-from-a-researchers-private-codex-data",
-            supports: "That OpenAI denies direct access to the researchers' work while acknowledging it cannot rule out the use of de-identified data, and that Buckmaster and Alpöge had been working on a related line of research on forced Euler equations.",
+            supports: "That OpenAI denies direct access to the researchers' work while reporting its statement that it could not rule out de-identified data helping improve its models, and that Buckmaster and Alpoge had been working on a related line of research on forced Euler equations.",
           },
           {
             label: "OpenAI, On the Navier-Stokes Millennium Prize Problem (2026)",

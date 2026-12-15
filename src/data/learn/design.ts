@@ -95,7 +95,7 @@ export const design: Card[] = [
           {
             label: "Nishtala et al., Scaling Memcache at Facebook (NSDI 2013)",
             url: "https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf",
-            supports: "The stale set failure and the lease token issued at read time that lets the cache reject a late write.",
+            supports: "The stale set failure, the lease token issued at read time that lets the cache reject a late write, and invalidation driven by deletes streamed from the database commit log.",
           },
         ],
         title: "Invalidation: TTL, explicit, and versioned keys",
@@ -109,7 +109,7 @@ export const design: Card[] = [
         ],
         why: "Versioned keys make invalidation a property of the read path rather than a duty of every write path, and duties spread across write paths rot as the system grows. The general principle: prefer schemes where a missed step degrades to a slower read rather than to a wrong answer that persists.",
         inPractice:
-          "Netflix leans on short TTLs and versioned keys rather than precise cross-region invalidation, with EVCache replicating within a region. A coordinated global delete is slower and less reliable than letting stale entries age out, and it fails silently when it fails at all.",
+          "Facebook's memcached paper is the clearest published account: deletes are streamed from the database commit log rather than issued by every write path, and leases cover the stale set that a plain delete cannot. A coordinated global delete is slower and less reliable than letting stale entries age out, and it fails silently when it fails at all.",
         diagram: {
           caption: "A version bump makes old keys unreachable instead of wrong",
           columns: [
@@ -189,7 +189,7 @@ export const design: Card[] = [
           {
             label: "Redis: key eviction",
             url: "https://redis.io/docs/latest/develop/reference/eviction/",
-            supports: "That the default policy is noeviction, which returns errors on writes at maxmemory rather than making room, and that LRU and LFU are both sampled approximations.",
+            supports: "That noeviction returns errors on writes at maxmemory rather than making room (it is the redis.conf default), and that LRU and LFU are both sampled approximations.",
           },
         ],
         title: "Redis beyond get and set",
@@ -476,7 +476,7 @@ export const design: Card[] = [
         ],
         why: "Every cache is a bet that stale data is cheaper than slow data, and the bet has to be made per dataset rather than per system. The failure mode people miss is the cold start: a cache is an optimisation right up until the origin cannot survive without it, at which point it is a dependency with a much weaker durability story than the database behind it.",
         inPractice:
-          "AWS IAM is eventually consistent by design and documents it: a policy change may take seconds to propagate globally. That is the honest form of caching permissions, with the staleness written into the contract rather than hidden inside an implementation detail that surprises someone during an incident.",
+          "AWS IAM is eventually consistent by design and documents it: a policy change may take time to become visible everywhere. That is the honest form of caching permissions, with the staleness written into the contract rather than hidden inside an implementation detail that surprises someone during an incident.",
         diagram: {
           caption: "Hit ratio compounds at the origin, not in the average",
           columns: [
@@ -499,12 +499,12 @@ export const design: Card[] = [
           options: [
             "An expensive aggregate report that is regenerated once every night",
             "A product catalogue page that is read several thousand times an hour",
-            "A session token's validity, checked on every request across the fleet",
+            "A currency conversion table that the provider refreshes once an hour",
             "A user's permission set, where a stale entry grants access already revoked",
           ],
           correctIndex: 3,
           explain:
-            "Stale permissions are a security bug, not a performance tradeoff: the failure grants access instead of costing latency. Session validity is the close call, it is cached constantly in practice, but with seconds-long TTLs and a revocation list precisely because it carries the same risk in weaker form.",
+            "Stale permissions are a security bug, not a performance tradeoff: the failure grants access instead of costing latency. The other three are read-heavy and tolerate staleness for as long as their refresh interval.",
         },
         checks: [
           {
@@ -559,12 +559,17 @@ export const design: Card[] = [
           {
             label: "Envoy, supported load balancers",
             url: "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers",
-            supports: "That Envoy's default policy is round robin, and that two random choices is the algorithm used by its least-request policy, where the number of hosts sampled defaults to two.",
+            supports: "That two random choices is the algorithm used by Envoy's least-request policy, where the number of hosts sampled defaults to two, and that the load balancing policy is chosen per cluster.",
           },
           {
             label: "Mitzenmacher, The power of two choices in randomized load balancing",
             url: "https://www.eecs.harvard.edu/~michaelm/postscripts/mythesis.pdf",
             supports: "The result that sampling two servers at random and choosing the less loaded gets close to the best possible balance without any global state.",
+          },
+          {
+            label: "Envoy, cluster API reference",
+            url: "https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto",
+            supports: "That the cluster lb_policy defaults to ROUND_ROBIN.",
           },
         ],
         title: "Round robin, least connections, hashing",
@@ -577,7 +582,7 @@ export const design: Card[] = [
           "Layer 4 and layer 7 is the other axis. A layer 4 balancer forwards packets by address and port and knows nothing about requests, so it is fast and it balances connections. A layer 7 balancer terminates the connection, reads the request, and can balance per request, route by path, retry a failure and add headers. With long-lived connections such as gRPC or HTTP/2, layer 4 balancing pins every request from a client to one backend, which is the trap that makes adding capacity do nothing at all.",
           "The choice, then, follows from the traffic rather than from a preference. Uniform and stateless: round robin. Wildly variable durations: least connections or two random choices. Anything cached or held per server: hashing, with the hot key risk accepted deliberately. Long-lived connections: layer 7, or client-side balancing that knows the backend set.",
       "Least connections is better than round robin and still fails in a specific way worth knowing: it routes towards whichever server is responding fastest, and a server that is failing fast responds fastest of all. A node returning immediate errors drains its connection count instantly and therefore attracts a growing share of traffic, which is a black hole. The defence is that health must be judged on successful responses rather than on completion, and that the balancer's view of load has to include error rate, which is why production balancers use a weighted variant rather than a raw count.",
-      "At scale the more interesting result is that a balancer with a complete view stops being necessary. Power of two choices picks two servers at random and sends the request to the less loaded of the pair, and that single extra sample collapses the expected maximum load from logarithmic in the number of servers to log log, which is near optimal. It matters because it removes the need for global state: every proxy can make good decisions independently with two samples, where a single balancer holding perfect knowledge becomes both a bottleneck and a failure domain. This is why the technique is the default in modern service meshes.",
+      "At scale the more interesting result is that a balancer with a complete view stops being necessary. Power of two choices picks two servers at random and sends the request to the less loaded of the pair, and that single extra sample collapses the expected maximum load from roughly log n over log log n to roughly log log n, which is near optimal. It matters because it removes the need for global state: every proxy can make good decisions independently with two samples, where a single balancer holding perfect knowledge becomes both a bottleneck and a failure domain. This is why the technique is common in service meshes and proxies.",
     ],
         why: "Round robin is the default and is wrong whenever request cost varies wildly, one slow endpoint drags a server down while the balancer keeps feeding it work.",
         inPractice:
@@ -689,7 +694,7 @@ export const design: Card[] = [
           "The property to hold on to is that this is a technique for making membership changes cheap, not for making distribution perfect. A single very hot key still lands on a single server whatever the scheme, and the answer to that is replication of that key or a small cache in front, which is a different problem with a different fix.",
         ],
         why: "This is the technique that makes distributed caches and sharded stores survivable. Without it, scaling the cluster is an outage.",
-        inPractice: "Used by Cassandra, DynamoDB and every serious distributed cache for exactly this reason.",
+        inPractice: "Used by Cassandra, by the original Dynamo, and by memcached client libraries such as ketama, for exactly this reason.",
         check: {
           prompt: "Why is hash modulo N poor for distributing cache keys?",
           options: [
@@ -843,7 +848,7 @@ export const design: Card[] = [
         why:
           "The routing choice is really a choice about how fast you can change your mind. DNS is minutes to hours because caches decide; anycast and provider load balancers are seconds because the network or the control plane decides. Everything else about them is secondary to that.",
         inPractice:
-          "Cloudflare and Google Public DNS both run anycast from hundreds of locations, which is why a site can be withdrawn for maintenance without a DNS change. The equivalent lesson in the other direction is any migration that planned around a 60 second TTL and was still receiving traffic on the old address hours later.",
+          "Cloudflare and Google Public DNS both run anycast from many locations, which is why a site can be withdrawn for maintenance without a DNS change. The equivalent lesson in the other direction is any migration that planned around a 60 second TTL and was still receiving traffic on the old address hours later.",
         diagram: {
           caption: "Three ways to reach a region, and how fast each fails over",
           columns: [
@@ -963,7 +968,7 @@ export const design: Card[] = [
     ],
         why: "Adding a queue converts a latency problem into a state problem. That is usually a good trade for email, image processing or reports, and a bad one for anything the user is waiting to see.",
         inPractice:
-          "Stripe's API returns a charge in a pending state and sends the final outcome by webhook, so the response means accepted rather than settled. The interface is honest about the difference, which is the part that makes asynchrony tolerable.",
+          "Stripe's API returns bank debits in a processing state and sends the final outcome by webhook, so for those methods the response means accepted rather than settled. The interface is honest about the difference, which is the part that makes asynchrony tolerable.",
         check: {
           prompt: "You move a piece of work behind a queue. What does the caller lose the moment it receives its response?",
           options: [
@@ -1486,7 +1491,7 @@ export const design: Card[] = [
           {
             label: "GitHub, October 21 post-incident analysis (2018)",
             url: "https://github.blog/news-insights/company-news/oct21-post-incident-analysis/",
-            supports: "The incident described here: a network partition left replicas behind the primary, and the decision to serve stale data rather than fail.",
+            supports: "The incident described here: a partition triggered a failover with unreplicated writes on both sides, the choice to prioritise data integrity over recovery time, and replicas that lagged by hours.",
           },
         ],
         title: "Read replicas and replication lag",
@@ -1556,7 +1561,7 @@ export const design: Card[] = [
           ]
         },
         inPractice:
-          "GitHub's 2018 incident report describes a network partition that left replicas behind the primary, and the decision to serve stale data rather than fail. The write-up is a good account of what read-your-own-writes costs when it is not designed in.",
+          "GitHub's 2018 incident report describes a 43 second network partition that triggered a database failover, left each side holding writes the other lacked, and left read replicas hours behind. They chose data integrity over a fast recovery, and users saw stale and inconsistent data for hours as a consequence. The write-up is a good account of what read-your-own-writes costs when it is not designed in.",
         check: {
           prompt: "A user updates their profile and immediately sees the old version. Cause?",
           options: [
@@ -1627,7 +1632,7 @@ export const design: Card[] = [
         ],
         why: "Shard last. Read replicas, caching, better indexes and a bigger instance all come first, because they are reversible. Sharding changes your data model permanently.",
         inPractice:
-          "Notion sharded Postgres by workspace in 2021 and wrote it up honestly: the migration took months, the key was chosen because almost every query is scoped to one workspace, and resharding later was the part they most wanted to avoid.",
+          "Notion sharded Postgres by workspace in 2021 and wrote it up honestly: they spent months on the migration, and the key was chosen because almost every query is scoped to one workspace. They also settled on 480 logical shards across 32 physical databases, so that capacity could be added in even steps.",
         check: {
           prompt: "Which shard key most likely creates a hotspot for a global consumer app?",
           options: ["Hash of user id", "Country", "Random UUID", "Hash of account id"],
@@ -1814,14 +1819,14 @@ export const design: Card[] = [
         check: {
           prompt: "Cheapest way to stop eventual consistency feeling broken to users?",
           options: [
-            "Route every read through the primary, which removes the lag entirely",
+            "Cache the stale page at the edge so every user sees one shared version",
             "Guarantee read-your-own-writes, and show pending state honestly in the UI",
             "Raise the replica count so a stale replica is less likely to be chosen",
             "Add a short delay before the redirect, giving replication time to catch up",
           ],
           correctIndex: 1,
           explain:
-            "Users notice their own actions going missing, and almost never notice someone else's arriving late. Routing every read to the primary does fix it, by throwing away the reason you added replicas, the question asked for the cheapest fix, and honest pending state costs nothing.",
+            "Users notice their own actions going missing, and almost never notice someone else's arriving late. Guaranteeing read-your-own-writes covers the case that matters, and honest pending state costs nothing, whereas caching a stale page only widens the staleness.",
         },
         checks: [
           {
@@ -1994,7 +1999,7 @@ export const design: Card[] = [
           {
             label: "gRPC: deadlines",
             url: "https://grpc.io/docs/guides/deadlines/",
-            supports: "That a gRPC call carries a deadline as part of the call and propagates the remaining time to downstream calls, rather than each hop starting a fresh clock.",
+            supports: "That gRPC sets no deadline by default and clients should always set one, that some implementations propagate it to outgoing calls (on by default in Java and Go, explicit in C++), and that the deadline is converted to a timeout with elapsed time deducted so clock skew does not matter.",
           },
         ],
         title: "Timeouts and deadlines",
@@ -2003,13 +2008,13 @@ export const design: Card[] = [
           "A timeout is the number that decides how long you are willing to hold a resource for an answer that may never come, and most systems get it by accident. The default in many HTTP clients is no timeout at all, or a connect timeout with no read timeout, which is the same thing where it matters: a socket that opens and then goes quiet holds a worker forever.",
           "Little's Law gives you the arithmetic and it is worth doing on paper before an incident does it for you. Concurrency equals arrival rate times latency. A service taking 100 requests a second at 50ms needs 5 concurrent workers. The same service at 30 seconds needs 3,000. Nothing about the traffic changed and nothing about the code changed; the only thing that moved was latency, and the pool that comfortably held 5 is now short by a factor of six hundred. This is why a slow dependency is more dangerous than a dead one: the dead one returns instantly and you handle it.",
           "Timeouts have to decrease as you go down the call tree. If a browser gives up after 10 seconds, the API waiting 30 for a service that waits 30 for the database means every layer is working on a result nobody is waiting for, holding connections that live requests need. The rule is that each hop's timeout is shorter than its caller's, with room for a retry if the layer retries.",
-          "The better version of the rule is a deadline rather than a timeout: a wall-clock instant that travels with the request, so each hop passes on the time remaining rather than starting a fresh clock. gRPC does this natively, and it is why a deep call tree there degrades sensibly. Over HTTP you carry it yourself in a header and enforce it in a middleware. The difference shows up in the tail: with independent timeouts, four hops of 2 seconds each can spend 8 seconds serving a client that left after 3.",
-          "Choose the number from the latency distribution, not from a round figure. A timeout at the 99th percentile plus a margin cuts off the pathological tail without failing the merely slow. Setting it at the mean fails a fifth of good requests; setting it at ten times the p99 means it never fires and you have written a comment rather than a control. The instinct during an incident is to raise the timeout, and it reliably makes things worse: the calls that were failing now wait longer before failing, holding more resources for longer, and the failure spreads from one dependency to everything sharing that pool. Failing fast is what frees capacity, and it is what turns a broken dependency into a degraded page instead of a total outage.",
+          "The better version of the rule is a deadline rather than a timeout: a budget that travels with the request, so each hop passes on the time remaining rather than starting a fresh clock. gRPC supports this, though a deadline has to be set because none exists by default, and in some languages propagation to outgoing calls has to be enabled. On the wire the deadline travels as a relative timeout with the elapsed time already deducted, which spares the hops from needing synchronised clocks. Where it is in use, it is why a deep call tree degrades sensibly. Over HTTP you carry it yourself in a header and enforce it in a middleware. The difference shows up in the tail: with independent timeouts, four hops of 2 seconds each can spend 8 seconds serving a client that left after 3.",
+          "Choose the number from the latency distribution, not from a round figure. A timeout at the 99th percentile plus a margin cuts off the pathological tail without failing the merely slow. Setting it at the mean fails around a third of good requests, since latency is skewed and the mean sits above the median; setting it at ten times the p99 means it never fires and you have written a comment rather than a control. The instinct during an incident is to raise the timeout, and it reliably makes things worse: the calls that were failing now wait longer before failing, holding more resources for longer, and the failure spreads from one dependency to everything sharing that pool. Failing fast is what frees capacity, and it is what turns a broken dependency into a degraded page instead of a total outage.",
         ],
         why:
           "Every timeout is a statement about how long a result stays worth having, and that is a product question as much as an engineering one. Systems that survive dependency failures are the ones where that number was chosen deliberately, propagated down the tree, and set lower than the patience of whoever is waiting.",
         inPractice:
-          "gRPC carries a deadline on every call and propagates the remainder to downstream calls automatically, which is the mechanism most teams end up reimplementing badly over HTTP. Amazon's Builders' Library recommends picking timeouts from the observed latency distribution rather than round numbers, on the grounds that a timeout chosen without data is either never reached or fires constantly.",
+          "gRPC lets every call carry a deadline and, in implementations such as Java and Go, propagates the remainder to downstream calls, which is the mechanism most teams end up reimplementing badly over HTTP. Amazon's Builders' Library recommends picking timeouts from the observed latency distribution rather than round numbers, on the grounds that a timeout chosen without data is either never reached or fires constantly.",
         diagram: {
           caption: "A deadline travels with the request; independent timeouts do not",
           columns: [
@@ -2061,7 +2066,7 @@ export const design: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Independent timeouts each start a new clock, so four hops of two seconds can add up to eight while the client left after three. A deadline is an instant, not a duration, so every hop is working against the same wall clock.",
+              "Independent timeouts each start a new clock, so four hops of two seconds can add up to eight while the client left after three. Each hop is handed the time remaining rather than a fresh budget, so the whole tree works against one deadline.",
           },
           {
             prompt: "During an incident, raising a timeout from 2s to 30s usually makes things worse. Why?",
@@ -2114,7 +2119,7 @@ export const design: Card[] = [
             [{ id: "b", label: "Service B", sub: "no retries", kind: "service" }],
             [
               { id: "dep", label: "Dependency", sub: "recovering", kind: "external" },
-              { id: "storm", label: "3 retries per layer", sub: "81x load", kind: "external", alternative: true },
+              { id: "storm", label: "3 attempts a layer", sub: "81x load", kind: "external", alternative: true },
             ],
           ],
           edges: [
@@ -2126,7 +2131,7 @@ export const design: Card[] = [
           ],
         },
         check: {
-          prompt: "Each of four layers retries a failing call three times. How much load does the bottom dependency see?",
+          prompt: "Each of four layers makes three attempts at a failing call. How much load does the bottom dependency see?",
           options: [
             "Three times the original, since retries at each layer share one budget",
             "Twelve times, three attempts added at each of the four layers",
@@ -2180,7 +2185,7 @@ export const design: Card[] = [
         id: "circuit-breakers",
         sources: [
           {
-            label: "Netflix TechBlog, Hystrix is no longer in active development",
+            label: "Netflix, Hystrix README: no longer in active development",
             url: "https://github.com/Netflix/Hystrix/blob/master/README.md",
             supports: "That Netflix retired Hystrix in favour of adaptive concurrency limits, which infer the safe level of in-flight work from observed latency rather than from hand-chosen thresholds.",
           },
@@ -2220,12 +2225,12 @@ export const design: Card[] = [
           options: [
             "A longer timeout, so the call completes rather than being abandoned midway",
             "Retries with backoff, so a slow call is abandoned and tried again later",
-            "A bulkhead, giving that dependency its own bounded pool of threads",
+            "A larger shared pool, so slow calls have more room to queue and finish",
             "Tight timeouts, plus a breaker that fails fast once the errors accumulate",
           ],
           correctIndex: 3,
           explain:
-            "Waiting longer holds resources longer, so failing fast is what stops the failure spreading. A bulkhead is genuinely part of the answer and pairs with a breaker instead of replacing it: it caps how much of you one dependency can consume, but on its own it lets every call into that pool keep waiting the full 30 seconds.",
+            "Waiting longer holds resources longer, so failing fast is what stops the failure spreading. A larger shared pool only delays exhaustion, since slow calls still occupy every thread. A bulkhead, which gives the dependency its own bounded pool, pairs with a breaker instead of replacing it: it caps how much of you one dependency can consume, but on its own it lets every call into that pool keep waiting the full 30 seconds.",
         },
         checks: [
           {
@@ -2378,7 +2383,7 @@ export const design: Card[] = [
         sources: [
           {
             label: "Sigelman et al., Dapper, a large-scale distributed systems tracing infrastructure (Google, 2010)",
-            url: "https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/",
+            url: "https://static.googleusercontent.com/media/research.google.com/en//archive/papers/dapper-2010-1.pdf",
             supports: "The span and trace model most tracing systems still follow, and the aggressive sampling described for high-throughput services, as low as one request in 1,024.",
           },
           {
@@ -2478,7 +2483,7 @@ export const design: Card[] = [
         title: "Percentiles, not averages",
         level: "intermediate",
         body: [
-          "An average hides the tail, and the tail is what people complain about. A system averaging 100ms can be taking five seconds on one request in a hundred: the mean barely moves, and the hundredth user is the one who writes to support. p50 describes the typical experience, p95 and p99 describe the worst of it, and only the second pair predicts churn.",
+          "An average hides the tail, and the tail is what people complain about. A system averaging 100ms can be taking five seconds on one request in a hundred: the mean barely moves, and the hundredth user is the one who writes to support. p50 describes the typical experience, and p95 and p99 describe the worst of it, which is what people complain about.",
           "The tail is also structurally worse than it looks in a system made of many services, and the arithmetic is the most useful thing in this topic. If a request fans out to 100 servers and each has a 1% chance of taking over a second, the chance that at least one of them does is 1 minus 0.99 to the power of 100, which is about 63%. A one-in-a-hundred event at the component becomes a two-in-three event at the request. That is the result from Dean and Barroso's paper on tail latency, and it explains why large systems fight for the 99th percentile of their dependencies rather than the mean.",
           "There is a trap on the way to percentiles that catches almost everyone: you cannot average them. The mean of each host's p99 is not the fleet's p99, and it is not any statistic at all. Percentiles have to be computed over the whole population, which is why metric systems store histograms with fixed buckets, or sketches such as t-digest, rather than the summary number each host computed for itself.",
           "Choose the percentile from the number of chances a user gets to hit it. A page that makes 20 API calls gives the p95 twenty opportunities to appear, so roughly two thirds of page loads will contain at least one p95 request. For anything a user does repeatedly, p99 and p99.9 are the honest targets, and for a nightly batch job the mean is genuinely fine.",
@@ -2562,7 +2567,12 @@ export const design: Card[] = [
           {
             label: "Google SRE Book, Service level objectives",
             url: "https://sre.google/sre-book/service-level-objectives/",
-            supports: "The SLI, SLO and error budget formulation, and the policy that an exhausted budget stops feature launches until reliability work restores it.",
+            supports: "The SLI, SLO and error budget definitions, and the gap between the target and 100% as the budget that informs release decisions.",
+          },
+          {
+            label: "Google SRE Book, Embracing risk",
+            url: "https://sre.google/sre-book/embracing-risk/",
+            supports: "The policy that when the error budget is exhausted, releases are temporarily halted while additional resources go into system testing and development.",
           },
         ],
         title: "SLIs, SLOs and error budgets",
@@ -2598,7 +2608,7 @@ export const design: Card[] = [
         check: {
           prompt: "What is the point of an error budget?",
           options: [
-            "To decide when to stop shipping features and spend a sprint on reliability",
+            "To record the uptime promised to each customer in a signed contract",
             "To give on-call a threshold at which an alert is worth waking someone for",
             "To make the reliability-versus-velocity trade explicit, and agreed in advance",
             "To hold teams to a number, so that a regression has a named owner",
@@ -2665,7 +2675,7 @@ export const design: Card[] = [
           "An alert is a claim that a human should stop what they are doing right now. Judged that way, most alerting rules do not qualify, and the cost of the ones that do not is not the interruption but the habit: a person who has ignored forty pages will ignore the forty-first, and that is the one that mattered.",
           "The first rule is to alert on symptoms rather than causes. Users notice slow pages and failed requests; they do not notice a full disk, a restarted pod or a queue with 4,000 messages in it, unless one of those is making pages slow, in which case the symptom alert already fired. Cause-based rules multiply as fast as the system grows and go stale silently, because nothing tells you when a threshold stopped mattering.",
           "What to measure for a symptom is well-trodden ground. Google's four golden signals are latency, traffic, errors and saturation. The RED method for request-driven services is rate, errors and duration; the USE method for resources is utilisation, saturation and errors. They overlap deliberately, and any of them is enough. Picking one and applying it consistently is worth more than picking the best one.",
-          "Alert on error budget burn rate rather than on a raw threshold, because a raw threshold either pages on a blip or misses a slow bleed. The SRE Workbook's approach is multi-window and multi-burn-rate: page when the recent burn is fast enough to exhaust a meaningful share of the budget quickly, for example 14.4 times the sustainable rate over an hour, which spends 2% of a 30-day budget in that hour, and confirm it with a longer window so a one-minute spike cannot page anyone. The Workbook's recommended configuration for a 99.9% objective pages twice, at 14.4 times over an hour and 6 times over six hours, and only drops to a ticket at the sustainable rate over three days, by which point 10% of the budget has gone.",
+          "Alert on error budget burn rate rather than on a raw threshold, because a raw threshold either pages on a blip or misses a slow bleed. The SRE Workbook's approach is multi-window and multi-burn-rate: page when the recent burn is fast enough to exhaust a meaningful share of the budget quickly, for example 14.4 times the sustainable rate over an hour, which spends 2% of a 30-day budget in that hour, and confirm it with a short window one twelfth as long, so an alert for a burn that has already stopped cannot page anyone. The Workbook's recommended configuration for a 99.9% objective pages twice, at 14.4 times over an hour and 6 times over six hours, and only drops to a ticket at the sustainable rate over three days, by which point 10% of the budget has gone.",
           "Every page needs a runbook link, an owner and an action. If the honest answer to what should I do is wait and see, it should not have woken anyone, and the fix is to make it a dashboard or a ticket. This is also the test that keeps an alerting system from growing without limit: nobody adds an alert they have to write a runbook for unless they mean it.",
           "Finally, review pages the way you review code. Count them per week, name the ones that were not actionable, and delete or demote them in the same meeting. An alerting configuration is the only part of most systems that nobody ever deletes from, which is precisely why it ends up describing a system that stopped existing two architectures ago.",
         ],

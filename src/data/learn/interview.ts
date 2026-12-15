@@ -11,9 +11,9 @@ export const interview: Card[] = [
         id: "framework",
         sources: [
           {
-            label: "Jeff Dean, Latency numbers every programmer should know",
+            label: "Latency numbers every programmer should know (Norvig 2002, popularised by Jeff Dean)",
             url: "https://colin-scott.github.io/personal_website/research/interactive_latency.html",
-            supports: "The latency ladder the estimation step depends on, from a memory reference in tens of nanoseconds to a cross-continental round trip in over a hundred milliseconds.",
+            supports: "The latency ladder the estimation step depends on, from a memory reference of about a hundred nanoseconds to a cross-continental round trip in over a hundred milliseconds.",
           },
         ],
         title: "A structure for the 45 minutes",
@@ -47,9 +47,9 @@ export const interview: Card[] = [
           ],
         },
         inPractice:
-          "Every published system design rubric weights requirements and tradeoffs above component knowledge, which is why the five minutes spent on constraints is not preamble: it is the part the rest of the answer is scored against.",
+          "Most published system design guidance weights requirements and tradeoffs above component knowledge, which is why the five minutes spent on constraints is not preamble: it is the part the rest of the answer is scored against.",
         check: {
-          prompt: "What is the most common way strong engineers fail a system design interview?",
+          prompt: "Which failure does the requirements phase exist to prevent?",
           options: [
             "Going too deep on one component and running out of time for the rest",
             "Designing before clarifying scale, so no later choice can be justified",
@@ -102,9 +102,9 @@ export const interview: Card[] = [
         id: "estimation",
         sources: [
           {
-            label: "Jeff Dean, Latency numbers every programmer should know",
+            label: "Latency numbers every programmer should know (Norvig 2002, popularised by Jeff Dean)",
             url: "https://colin-scott.github.io/personal_website/research/interactive_latency.html",
-            supports: "The specific figures quoted here: memory access in tens of nanoseconds, an SSD read in tens of microseconds, a data centre round trip around half a millisecond, and a cross-continental round trip well over a hundred milliseconds.",
+            supports: "The specific figures quoted here: memory access around a hundred nanoseconds, an SSD read in tens of microseconds, a data centre round trip around half a millisecond, and a cross-continental round trip well over a hundred milliseconds.",
           },
         ],
         title: "Back-of-envelope estimation",
@@ -112,25 +112,25 @@ export const interview: Card[] = [
         body: [
           "Estimation is arithmetic done out loud, and the numbers to memorise are few. A day is 86,400 seconds, near enough 100,000. So a million events a day is about 12 a second, and a billion is about 12,000 a second. Peak is commonly two to three times average, and traffic is never spread evenly across the day.",
           "Storage follows the same shape. A thousand bytes per record at a million records a day is a gigabyte a day, roughly a third of a terabyte a year. A million users with a kilobyte of profile each is a gigabyte in total, which is a laptop rather than a cluster and worth saying so plainly when someone proposes sharding it.",
-          "A few latency numbers anchor everything else and are worth knowing to an order of magnitude: memory access in tens of nanoseconds, an SSD read in tens of microseconds, a data centre round trip around half a millisecond, and a cross-continental round trip well over a hundred milliseconds. Those are the ratios behind almost every caching and placement decision you will ever justify.",
+          "A few latency numbers anchor everything else and are worth knowing to an order of magnitude: memory access around a hundred nanoseconds, an SSD read in tens of microseconds, a data centre round trip around half a millisecond, and a cross-continental round trip well over a hundred milliseconds. Those are the ratios behind almost every caching and placement decision you will ever justify.",
           "Round aggressively and say that you are. Use 100,000 seconds for a day, treat a kilobyte as a thousand bytes, call a month thirty days. Nobody is checking your arithmetic, and precision is the enemy of finishing the calculation in the ninety seconds it deserves.",
           "The point is not accuracy but the class of system. Twelve requests a second is one server and no discussion. Twelve thousand is a fleet, a cache and a real conversation about the data layer. Being twenty per cent out changes nothing; being out by a factor of a thousand invalidates every design decision that follows, which is the failure the exercise exists to prevent. Sanity-check the answer against something you know. If your estimate implies more storage than a large public dataset, or more traffic than a well-known service, one of the inputs is wrong. That instinct, checking a result against the world rather than against the sum, is what people mean by engineering judgement in this context.",
         ],
         why: "The point is not precision, it is knowing whether you are designing for 10 requests per second or 100,000, because those are entirely different systems. Being off by 20 percent is fine; being off by a factor of a thousand is the failure.",
         inPractice:
-          "Jeff Dean's latency numbers every programmer should know is the canonical list, and the ratios in it, memory in nanoseconds against a cross-continental round trip in a hundred milliseconds, are what most caching and placement arguments reduce to.",
+          "The latency numbers every programmer should know, Peter Norvig's 2002 figures as popularised by Jeff Dean, are the canonical list, and the ratios in it, memory in nanoseconds against a cross-continental round trip in a hundred milliseconds, are what most caching and placement arguments reduce to.",
         diagram: {
-          caption: "Seven orders of magnitude, and every caching argument sits inside them",
+          caption: "Six orders of magnitude, and every caching argument sits inside them",
           columns: [
-            [{ id: "mem", label: "Memory", sub: "tens of nanoseconds", kind: "data" }],
+            [{ id: "mem", label: "Memory", sub: "about 100 nanoseconds", kind: "data" }],
             [{ id: "ssd", label: "SSD read", sub: "tens of microseconds", kind: "data" }],
             [{ id: "dc", label: "Same data centre", sub: "half a millisecond", kind: "edge" }],
             [{ id: "cross", label: "Cross continent", sub: "over 100 milliseconds", kind: "external" }],
           ],
           edges: [
-            { from: "mem", to: "ssd", label: "about 1,000x" },
+            { from: "mem", to: "ssd", label: "hundreds of times" },
             { from: "ssd", to: "dc", label: "about 20x" },
-            { from: "dc", to: "cross", label: "about 200x" },
+            { from: "dc", to: "cross", label: "about 300x" },
           ],
         },
         check: {
@@ -162,7 +162,7 @@ export const interview: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "That is roughly seven orders of magnitude between the fastest and slowest thing a request can do. Every argument about caching and placement is an argument about which end of that range you are paying.",
+              "That is roughly six orders of magnitude between the fastest and slowest thing a request can do. Every argument about caching and placement is an argument about which end of that range you are paying.",
           },
           {
             prompt: "How should an estimate be sanity-checked?",
@@ -279,7 +279,7 @@ export const interview: Card[] = [
           "The third is the one candidates skip: how would you know. A design with no observability is not finished, and naming the two or three signals that would tell you this system is unhealthy, before anyone complains, lands as operational experience in a way that no amount of architecture does.",
         ],
         inPractice:
-          "Prepare these three as rehearsed habits rather than hoping to improvise them. They arrive in almost every interview at this level.",
+          "Prepare these three as rehearsed habits rather than hoping to improvise them. They arrive in many interviews at this level.",
         check: {
           prompt: "Which follow-up most reliably separates seniority?",
           options: [
@@ -315,7 +315,7 @@ export const interview: Card[] = [
         level: "advanced",
         body: [
           "A senior engineer owns the delivery of a complex system end to end. They design it, build it, handle the failure modes, and are trusted to do so without supervision. The scope is a system and a team, and the assessment is whether the work lands reliably and whether other people's work gets better for being near it. A staff engineer works across teams, on problems that are ambiguous before they are hard. A large part of the job is deciding what should be built at all, and then getting enough agreement that it happens. The output is often a document, a prototype that settles an argument, or a decision that saves two teams from solving the same problem twice.",
-          "The clearest way to see the difference is the shape of the leverage. A senior engineer multiplies their own effectiveness. A staff engineer multiplies other people's, which is why a staff promotion is rarely earned by writing more code and why the most cited staff contributions are ones where nothing was built.",
+          "A common way to see the difference is the shape of the leverage, though ladders differ by company. A senior engineer mainly multiplies their own effectiveness and that of their team. A staff engineer is typically expected to multiply other people's across teams, which is why a staff promotion is rarely earned by writing more code and why the most cited staff contributions are ones where nothing was built.",
           "There are recognisable archetypes and it helps to know which one you are. The tech lead who runs a team's technical direction. The architect who holds a domain across teams. The solver who is deployed onto whatever is currently hardest. The right hand who works on whatever the organisation most needs. They are different jobs sharing a title, and interviewing well means being clear about which you are describing.",
           "In interviews the visible difference is scope. Seniors discuss the system; staff discuss the system in the context of the organisation that has to run it, the teams who will own its parts, the migration path, and what will still be true in two years. Answers that never leave the diagram read as senior regardless of the years behind them.",
           "The uncomfortable part is that staff work is often unglamorous: writing the document that stops a project, sitting in the meeting that aligns two teams, deleting a service. If your best examples are all projects you personally built, that is a senior portfolio, and the gap is worth knowing about before someone else names it.",
@@ -345,9 +345,9 @@ export const interview: Card[] = [
           prompt: "Which is the clearest staff-level signal?",
           options: [
             "Delivering the hardest project on the roadmap ahead of its schedule",
-            "Being the person every team asks before they make a design decision",
+            "Writing the design that three teams then go on to implement",
             "Spotting that two teams solve the same problem twice, and aligning them",
-            "Mentoring several engineers to the point where they are promoted",
+            "Mentoring the engineers on your own team through promotion",
           ],
           correctIndex: 2,
           explain: "Staff work is leverage: preventing duplicated effort across teams is worth more than any single implementation.",
@@ -363,7 +363,7 @@ export const interview: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Leverage is the distinction that survives across companies. It is also why the most cited staff contributions are often ones where nothing was built.",
+              "Leverage is the distinction most ladders reach for, though where the line sits varies by company. It is also why the most cited staff contributions are often ones where nothing was built.",
           },
           {
             prompt: "A candidate's best examples are all systems they personally built. What does that read as?",
@@ -469,7 +469,7 @@ export const interview: Card[] = [
         ],
         why: "The interview is a proxy for working with you. Silent brilliance scores worse than narrated competence, because collaboration is the thing actually being sampled.",
         inPractice:
-          "Google's published interviewing guidance asks its interviewers to assess problem-solving out loud rather than the final answer, which is the formal version of the advice to narrate: silence removes the evidence they are told to score.",
+          "Interviewers are generally trained to score evidence against a rubric rather than an overall impression, which is the practical reason to narrate: silence removes the evidence they are scoring.",
         check: {
           prompt: "You see the optimal solution immediately. What is the best move?",
           options: [
@@ -554,7 +554,7 @@ export const interview: Card[] = [
         why:
           "Each stage answers a different question, so the same performance is scored differently depending on where it happens. The most useful shift is realising that the debrief is a conversation between people who were not in your other rounds, which makes concrete, quotable evidence worth more than a general good impression.",
         inPractice:
-          "Structured interviewing, where every candidate gets the same questions scored against a written rubric, is standard at large technology companies and is well supported by hiring research. It is also why preparing for the format is legitimate rather than gaming it: the format is published and the rubric is the point.",
+          "Structured interviewing, where every candidate gets the same questions scored against a written rubric, is widely used at large technology companies, and hiring research generally finds it more predictive than unstructured interviews. It is also why preparing for the format is legitimate rather than gaming it: the format is structured and the rubric is the point.",
         check: {
           prompt: "Why does specific evidence matter more than a good general impression?",
           options: [

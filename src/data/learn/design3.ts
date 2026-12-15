@@ -102,7 +102,7 @@ export const design3: Card[] = [
           "The most common bug in an event-driven system is not in the broker. It is that a service updates its database and then publishes an event, and those are two commits with nothing tying them together. The process can die in between. The broker can be unreachable for the second. The result is a database that says the order is placed and a world that never heard about it, or the reverse.",
           "Retrying does not fix it, because the failure is that there is no atomicity, not that the publish was unlucky. Publishing first and writing second has the same problem with the halves swapped. Wrapping both in a database transaction does nothing, since the broker is not a participant, and adding a distributed transaction across the two is the two-phase commit that everybody avoided for good reasons.",
           "The outbox pattern removes the problem rather than mitigating it. The event is written into a table in the same transaction as the state change, so either both are committed or neither is. A separate process then reads that table and publishes, marking rows as sent. There is still exactly one commit that matters, and the publisher becomes a retryable background job rather than part of the request.",
-          "Delivery is then at least once by construction, because a crash after publishing and before marking the row means the event goes out twice. That is the correct trade: duplicates are survivable with an idempotent consumer, and a lost event is not. Anyone who wants exactly once is asking for something the network does not offer, and the honest version is at least once plus deduplication at the consumer.",
+          "Delivery is then at least once by construction, because a crash after publishing and before marking the row means the event goes out twice. That is the correct trade: duplicates are survivable with an idempotent consumer, and a lost event is not. Anyone who wants exactly once across a database, a broker and a consumer's side effects is asking for something no protocol offers end to end, and the honest version is at least once plus deduplication at the consumer.",
           "Change data capture is the same idea with less code, reading the database's replication log and turning committed changes into events without an outbox table at all. It removes the polling process and adds a coupling to the physical schema, which is why teams that want a designed event contract keep the outbox and teams that want the plumbing to disappear reach for the log.",
         ],
         why: "Two commits with no atomicity is the whole problem, and no retry policy repairs it. The outbox turns it into one commit plus a retryable delivery, which is the same move as every other durable-work design: write the intention transactionally, then perform it separately.",
@@ -151,7 +151,7 @@ export const design3: Card[] = [
               "A crash after publishing and before marking sent republishes the row",
               "The broker cannot deduplicate messages from an outbox publisher",
               "Rows are read in batches, so the boundary duplicates one message",
-              "Marking sent happens in a separate transaction from the insert",
+              "Rows are published before the insert transaction has committed",
             ],
             correctIndex: 0,
             explain:
@@ -189,21 +189,21 @@ export const design3: Card[] = [
           {
             label: "Confluent Schema Registry: compatibility types",
             url: "https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html",
-            supports: "That the registry refuses a producer schema change that would break existing consumers, which is what converts the compatibility rules from an intention into a failing deployment.",
+            supports: "That the registry refuses a producer schema change that violates the configured compatibility mode, with backward as the default, which is what converts the compatibility rules from an intention into a failing deployment.",
           },
         ],
         title: "Schemas, versioning and the contract nobody owns",
         level: "advanced",
         body: [
           "A synchronous API has an owner, a version and a small set of callers who can be found. An event topic has a publisher, an unknown set of consumers, and messages that may be replayed from months ago. That combination makes schema evolution harder than in a request-response system, and it is the part most teams discover late.",
-          "The rules that hold are the familiar compatibility rules applied strictly. Adding an optional field is safe. Removing a field or renaming one breaks any consumer reading it, and you cannot know who that is. Changing the meaning of a field while keeping its name is the change no schema check catches, and in an event stream it also silently rewrites the meaning of history.",
-          "A schema registry is the mechanism that turns this from a convention into a check. Producers register a schema and the registry refuses an incompatible change, so the break happens at deploy time rather than in a consumer nobody remembered. Formats with defined evolution rules, Avro and Protocol Buffers among them, exist largely because this problem is old and the rules are known.",
+          "The rules that hold are the familiar compatibility rules applied strictly, and they depend on the format. In Avro an added field is compatible only if it has a default, and a rename needs an alias. In Protocol Buffers fields are matched by number, so a rename is wire compatible while still breaking JSON encoding and generated code, and the number of a removed field should be reserved. In JSON Schema an added property is safe only where the schema does not set additionalProperties to false. In every format, removing a field breaks any consumer that still reads it, and you cannot know who that is. Changing the meaning of a field while keeping its name is the change no schema check catches, and in an event stream it also silently rewrites the meaning of history.",
+          "A schema registry is the mechanism that turns this from a convention into a check. Producers register a schema and the registry refuses a change that violates the configured compatibility mode, so the break happens at deploy time rather than in a consumer nobody remembered. The mode decides who is protected: the default, backward, lets consumers on the new schema read old data and permits removing a field, while protecting consumers still on the old schema needs forward or full. Formats with defined evolution rules, Avro and Protocol Buffers among them, exist largely because this problem is old and the rules are known.",
           "Replay makes versioning permanent in a way request-response does not. If events are retained so a new consumer can rebuild its state from the beginning, then every schema version that was ever written is a version some consumer must still be able to read. Either the old messages are upgraded on read, or the consumers keep the code for every version, and choosing that deliberately is much cheaper than discovering it during a rebuild.",
           "The organisational point sits underneath the technical one. An event is a public interface published by a team who often does not know who depends on it, so the discipline that makes it work is treating the schema as a product with an owner, a documented meaning per field, and a deprecation process, rather than as a serialisation detail of whatever the producing service happens to store.",
         ],
         why: "An event schema is a public interface with anonymous consumers and a history that can be replayed, which makes it stricter than an API rather than looser. The registry is what converts the compatibility rules from good intentions into a deployment that fails.",
         inPractice:
-          "Confluent's schema registry enforces compatibility on producers, refusing a change that would break existing consumers, and Avro and Protocol Buffers both define what counts as compatible. Those tools exist because the problem is old enough to have known answers.",
+          "Confluent's schema registry enforces compatibility on producers, refusing a change that violates the configured compatibility mode, and Avro and Protocol Buffers both define what counts as compatible. Those tools exist because the problem is old enough to have known answers.",
         diagram: {
           caption: "Anonymous consumers and replayable history make the schema strict",
           columns: [
@@ -253,7 +253,7 @@ export const design3: Card[] = [
             prompt: "Which change does no schema check catch?",
             options: [
               "Redefining what a field means while keeping its name and type",
-              "Removing a field that some consumers still read from",
+              "Changing a field's type to one the format cannot promote",
               "Adding a required field with no default value defined",
               "Narrowing a numeric type from a wider to a smaller range",
             ],
@@ -485,7 +485,7 @@ export const design3: Card[] = [
           "That last point is the honest argument. In a single-language estate, a shared client library does most of this, and a library is simpler to operate than a fleet of proxies. In a polyglot estate, a library means implementing and maintaining the same behaviour four times, which is where the sidecar's per-instance cost starts looking cheap.",
           "The features that are genuinely hard to get any other way are mutual TLS everywhere with automatic certificate rotation, consistent traffic shifting for canaries at the network level, and telemetry that is identical across services because it is emitted by the same proxy. Each of those is possible without a mesh and each is fiddly enough that most teams do not do it consistently.",
           "The cost is a second network to understand. A proxy per instance is CPU, memory and a latency addition on every hop, the control plane is a new dependency in the request path's configuration, and debugging now involves asking whether the problem is the application, its sidecar, the other sidecar or the control plane. That is a genuine increase in the number of places a failure can live.",
-          "So the honest test is the number of services and the number of languages. A handful of services in one language does not need a mesh and will feel the cost immediately. Fifty services in four languages, with a platform team to run it, is where the uniformity pays for the complexity. Everything in between is a judgement, and the sidecar-free variants that push the same functions into the kernel are a live attempt to lower the price.",
+          "So the honest test is the number of services and the number of languages. A handful of services in one language does not need a mesh and will feel the cost immediately. Fifty services in four languages, with a platform team to run it, is where the uniformity pays for the complexity. Everything in between is a judgement, and the sidecar-free variants, which move the work into a shared proxy per node and an optional proxy per namespace or service, are a live attempt to lower the price.",
         ],
         why: "A mesh buys uniformity across services you do not control and cannot rewrite, which is worth a great deal at fifty services and nothing at five. The question is not whether the features are useful but whether a library would give you them for less.",
         inPractice:
@@ -703,8 +703,8 @@ export const design3: Card[] = [
         level: "advanced",
         body: [
           "A service slows down. Callers time out and retry, which doubles the load on something already struggling, so more calls time out and retry. The service was overloaded; now it is overloaded by its own clients trying to recover, and it cannot get out because recovery requires a gap in traffic that the retries prevent.",
-          "It compounds through layers. If each of three tiers retries three times, the bottom sees up to twenty seven attempts for one user action, and the amplification is invisible in any single service's configuration because each one looks reasonable on its own.",
-          "A retry budget caps retries as a fraction of successful traffic, typically a small percentage. Under normal conditions there is plenty of budget and retries work as intended. When failures are widespread the budget is exhausted immediately and retries simply stop, which is the correct behaviour: if most calls are failing, the problem is not transient and retrying cannot help.",
+          "It compounds through layers. If each of three tiers retries three times, each tier makes up to four attempts, so the bottom sees up to sixty four attempts for one user action, and the amplification is invisible in any single service's configuration because each one looks reasonable on its own.",
+          "A retry budget caps retries as a fraction of ordinary request traffic, typically a small percentage. Under normal conditions there is plenty of budget and retries work as intended. When failures are widespread the budget is exhausted immediately and retries simply stop, which is the correct behaviour: if most calls are failing, the problem is not transient and retrying cannot help.",
           "The rest of the kit matters as much. Jittered exponential backoff stops synchronised clients from arriving as a wave. A circuit breaker gives up quickly when a dependency is known to be down rather than waiting for each timeout. And retries only belong on operations that are safe to repeat, which loops back to idempotency: without it, a retry storm is also a duplicate-writes incident.",
         ],
         inPractice:
@@ -719,7 +719,7 @@ export const design3: Card[] = [
           ],
           correctIndex: 0,
           explain:
-            "Each layer multiplies attempts, so a struggling service is hit hardest at its weakest moment and never gets the quiet period it needs. A budget capping retries to a fraction of successful traffic turns them off precisely when they cannot help.",
+            "Each layer multiplies attempts, so a struggling service is hit hardest at its weakest moment and never gets the quiet period it needs. A budget capping retries to a fraction of ordinary request traffic turns them off precisely when they cannot help.",
         },
       },
     ],
@@ -1159,22 +1159,22 @@ export const design3: Card[] = [
         title: "A different runtime, with different rules",
         level: "advanced",
         body: [
-          "Edge platforms do not run ordinary servers. They run many small isolated contexts inside a shared runtime, started per request in microseconds rather than as containers, which is what makes them cheap enough to place in hundreds of locations. That model buys the startup time and imposes constraints that surprise anyone porting existing code.",
-          "The limits are real and worth knowing in advance. CPU time per request is measured in milliseconds rather than seconds. Memory is tens of megabytes. The available APIs are web standard rather than the full runtime of the language, so a library depending on the filesystem or on raw sockets may simply not work. And the process does not persist, so nothing can be kept in memory between requests as though it were a server.",
+          "Edge platforms do not run ordinary servers. They run many small isolated contexts inside a shared runtime, started per request as isolates rather than as containers, which is what makes them cheap enough to place in hundreds of locations. That model buys the startup time and imposes constraints that surprise anyone porting existing code.",
+          "The limits are real and worth knowing in advance. The figures depend on the platform and the plan, and those given here are Cloudflare Workers. CPU time per request is ten milliseconds on the free plan and thirty seconds by default on paid plans, configurable up to five minutes, and memory is 128 megabytes per isolate. Other platforms set different figures, so the ones that matter are those of the platform in use. The available APIs are web standard rather than the full runtime of the language, so a library depending on the filesystem or on raw sockets may simply not work. And the process does not persist, so nothing can be kept in memory between requests as though it were a server.",
           "Statelessness is the constraint that shapes the design. There is no local disk and no reliable in-process cache, so state lives in a platform service: a key-value store with eventual consistency, an object store, a database designed to be reachable from many locations, or a coordination primitive that pins a piece of state to one place. Each has a latency and consistency profile that has to be chosen deliberately.",
           "Data locality then becomes the central design question, because a globally distributed compute layer over a single-region database is a distributed system with a hundred fast front ends and one slow shared dependency. The patterns that work are reading locally from replicated storage, writing to a home region, and pushing anything genuinely global through a mechanism designed for it rather than through the database by accident.",
           "None of this makes the edge unsuitable, it makes it a specific tool. Small, fast, stateless work with a nearby state store is what it does extremely well. A long-running job, a large in-memory model, or a handler that needs a transaction against a primary is what it does badly, and knowing the boundary is more valuable than any amount of tuning on the wrong side of it.",
         ],
-        why: "The edge is a different runtime rather than a nearer server: milliseconds of CPU, tens of megabytes, web-standard APIs and no persistence between requests. Those constraints are what make the model cheap enough to place everywhere, and they decide what can be moved there without a rewrite.",
+        why: "The edge is a different runtime rather than a nearer server: tight CPU budgets, small per-isolate memory, web-standard APIs and no persistence between requests. Those constraints are what make the model cheap enough to place everywhere, and they decide what can be moved there without a rewrite.",
         inPractice:
           "The isolate model, many lightweight contexts in one runtime rather than a container per tenant, is what removes cold starts and makes hundreds of locations economic. The constraints on CPU, memory and available APIs follow directly from that choice.",
         diagram: {
           caption: "The constraints follow from the model that makes it cheap",
           columns: [
-            [{ id: "iso", label: "Isolate per request", sub: "starts in microseconds", kind: "edge" }],
+            [{ id: "iso", label: "Isolate per request", sub: "not a container", kind: "edge" }],
             [
-              { id: "cpu", label: "Milliseconds of CPU", kind: "data" },
-              { id: "mem", label: "Tens of MB", kind: "data" },
+              { id: "cpu", label: "Tight CPU budget", kind: "data" },
+              { id: "mem", label: "128 MB per isolate", kind: "data" },
               { id: "api", label: "Web-standard APIs", kind: "data" },
             ],
             [{ id: "state", label: "No persistence", sub: "nothing kept between requests", kind: "external" }],
@@ -1251,7 +1251,7 @@ export const design3: Card[] = [
           "The most valuable property of the edge is not speed, it is that hostile traffic can be refused before it reaches anything you own. A request absorbed in a location near its source never consumes origin capacity, never opens a database connection and never runs a line of your code, which is a different kind of protection from a service that handles the request efficiently.",
           "Volumetric attacks make the argument by themselves. A distributed denial of service that would saturate an origin's link is spread across hundreds of locations, each seeing a fraction, and absorbed by capacity that exists anyway for legitimate traffic. No origin-side rate limiter helps with an attack that fills the pipe before arriving, because the damage is done upstream of anything you control.",
           "The layer above that is deciding who is worth serving. Bot management, filtering by reputation, challenges for suspicious clients and blocking obviously malformed requests all belong here, because each is a decision needing only the request and some shared intelligence. Doing the same work at origin means paying for the connection and the compute to reject something you did not want.",
-          "Rate limiting at the edge is subtly better than at origin for a reason worth stating: the edge sees the whole picture. A limiter running on each origin instance sees only its own share of the traffic, so a limit of a hundred a minute becomes a hundred per instance, while the edge counts the caller across every location and applies the limit that was actually intended.",
+          "Rate limiting at the edge is subtly better than at origin for a reason worth stating: the edge sees far more of the picture. A limiter running on each origin instance sees only its own share of the traffic, so a limit of a hundred a minute becomes a hundred per instance, while the edge counts the caller across all the traffic reaching that location, which is far closer to the limit that was intended. Counters are per data centre rather than global, so a caller spread across many locations is still counted separately in each.",
           "The mistake is treating the edge as sufficient. It is a filter, not an authorisation system, and anything reachable by a request that gets past it still needs its own checks, because a leaked origin address, an internal caller or a rule that is one release out of date will all bypass it. Defence in depth means the edge removes the volume and the origin still refuses what it should refuse.",
         ],
         why: "Refusing traffic near its source is qualitatively different from handling it efficiently at origin, because the cost is paid by capacity that already exists for other reasons. The corollary is that the edge is a filter rather than a control: everything behind it still has to defend itself.",
@@ -1267,7 +1267,7 @@ export const design3: Card[] = [
             [{ id: "edge", label: "Edge", sub: "hundreds of locations", kind: "edge" }],
             [
               { id: "drop", label: "Refused here", sub: "no origin cost at all", kind: "data" },
-              { id: "pass", label: "Passed through", sub: "rate limited globally", kind: "data" },
+              { id: "pass", label: "Passed through", sub: "limited per location", kind: "data" },
             ],
             [{ id: "origin", label: "Origin", sub: "still checks everything", kind: "service" }],
           ],
@@ -1295,14 +1295,14 @@ export const design3: Card[] = [
           {
             prompt: "Why is rate limiting at the edge more accurate than at each origin instance?",
             options: [
-              "The edge counts a caller across every location rather than per instance",
+              "The edge counts a caller across a whole location, not one instance's share",
               "The edge sees the client's real address before any proxy rewrites it",
               "Origin limiters cannot apply per-tenant limits without a shared store",
               "The edge can reject before TLS termination, which origins cannot",
             ],
             correctIndex: 0,
             explain:
-              "A per-instance limiter turns a limit of a hundred a minute into a hundred per instance. Counting where the traffic converges applies the limit that was actually intended.",
+              "A per-instance limiter turns a limit of a hundred a minute into a hundred per instance. Counting where the traffic converges applies a limit far closer to the one intended.",
           },
           {
             prompt: "What must remain true even with a well-configured edge?",
@@ -1345,7 +1345,7 @@ export const design3: Card[] = [
         body: [
           "Stateless code at the edge is easy. Run the same function in two hundred cities, let routing pick one, and nothing is lost because nothing was kept. The moment two requests must agree about something, the model breaks, because two hundred copies of a counter is two hundred different answers.",
           "This is not an edge problem, it is the distributed systems problem arriving somewhere people hoped it would not. Agreement needs either coordination, which costs a round trip to wherever the truth lives, or a data type that converges without coordination, which only works for a narrow set of shapes.",
-          "The pragmatic answer platforms have landed on is to pin state to a place. A given object, a chat room, a document, a user's cart, exists in exactly one location at a time, and requests for it are routed there and handled in order. Locality is given up for that object; what is bought is a single-threaded programming model with no concurrency to reason about.",
+          "The pragmatic answer platforms have landed on is to pin state to a place. A given object, a chat room, a document, a user's cart, exists in exactly one location at a time, and requests for it are routed there and run on a single thread, with storage access safe from races. Locality is given up for that object; what is bought is a single-threaded programming model with far less concurrency to reason about.",
           "So the architecture splits in two. Anything that is read far more than written goes to the edge and is cached everywhere. Anything that needs agreement lives in one place, and the design question becomes which place, which is the same question as which region owns this user, asked with better tooling.",
         ],
         check: {

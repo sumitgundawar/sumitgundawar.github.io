@@ -9,7 +9,7 @@ import { Numbers } from "./Numbers";
 import { Evidence } from "./Evidence";
 import { Reveal } from "./Reveal";
 import { BracketPanel } from "./Frames";
-import { usePageMeta } from "@/lib/hooks";
+import { usePageDwell, usePageMeta, trackClick } from "@/lib/hooks";
 import { SPRING } from "@/lib/motion";
 import {
   articles,
@@ -137,6 +137,7 @@ function FailureRow({ mode }: { mode: (typeof failureModes)[number] }) {
 }
 
 export function StatusPage() {
+  usePageDwell("/");
   usePageMeta(`${identity.name}, ${identity.title} in ${identity.location}`, identity.bio);
 
   return (
@@ -265,7 +266,11 @@ export function StatusPage() {
         <section id="contact" className="shell sect" style={{ scrollMarginTop: 88 }}>
           <Heading eyebrow="Get in touch" text="Have something that has to stay up?" />
           <p className="lead mt-24 measure">{identity.availability}</p>
-          <a href={`mailto:${identity.email}`} className="bigmail mt-32">
+          <a
+            href={`mailto:${identity.email}`}
+            className="bigmail mt-32"
+            onClick={() => trackClick("contact_click", { target: "email-contact" })}
+          >
             {identity.email}
             <span className="bigmail-arrow" aria-hidden>
               &#8599;
@@ -277,6 +282,7 @@ export function StatusPage() {
               target="_blank"
               rel="noopener noreferrer"
               className="sans text-t2 text-text-mid link-underline min-h-[44px] inline-flex items-center"
+              onClick={() => trackClick("contact_click", { target: "linkedin-contact" })}
             >
               LinkedIn
             </a>

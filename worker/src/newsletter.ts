@@ -88,7 +88,8 @@ export async function handleNewsletterBatch(batch: MessageBatch<SendJob>, env: N
         const body = (await res.text()).slice(0, 200);
         console.log(JSON.stringify({ at: "newsletter_send_failed", status: res.status, body }));
 
-        if (res.status >= 400 && res.status < 500) message.ack();
+        const recipientFault = res.status === 400 || res.status === 422;
+        if (recipientFault) message.ack();
         else message.retry({ delaySeconds: 900 });
         continue;
       }
@@ -115,7 +116,7 @@ export async function enqueueBroadcast(
   unsubscribeBase: string,
 ): Promise<number> {
   if (!env.NEWSLETTER) throw new Error("no NEWSLETTER queue binding");
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = `${new Date().toISOString().slice(0, 10)}:${crypto.randomUUID().slice(0, 8)}`;
 
   const jobs: SendJob[] = recipients.map((r) => ({
     id: `${stamp}:${r.email}`,

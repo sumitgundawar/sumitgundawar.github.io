@@ -45,7 +45,7 @@ export const delivery: Card[] = [
           "The other half of the value is immutability. A container is replaced rather than updated, so there is no configuration drift accumulating on long-lived servers and no question of what has been done to a machine since it was provisioned. That property is what makes rollbacks trivial: the previous image still exists and still runs exactly as it did.",
           "What containers do not solve is worth stating plainly. They are not a security boundary strong enough to run untrusted code, they do not make a stateful service stateless, and they do not remove the need to think about how data outlives the process. A database in a container is a database with a storage question, not a solved problem. So the argument is reproducibility first and density second. If the deployment already produces one identical artefact, a static binary, a zip for a serverless runtime, the reproducibility case is weaker and containers buy less, which is worth acknowledging before adopting the ecosystem that comes with them.",
       "The isolation is made of specific kernel features, and knowing which ones explains the boundaries. Namespaces give the process its private view of process ids, mounts, network interfaces, users and hostnames, while control groups cap what it may consume. Neither virtualises the kernel, so a container shares the host's kernel version, its page cache and its scheduler. That is why a container cannot run a different kernel than the host, why a kernel vulnerability is a container escape rather than a container problem, and why untrusted multi-tenant workloads reach for a virtual machine or a sandboxed runtime rather than for namespaces alone.",
-      "Control groups are also where the most common production surprise lives. A JVM or a Go runtime that inspects the machine rather than its quota will size its heap and its thread pool for every core and all the memory on the host, then get killed by the out-of-memory killer when it exceeds a limit it never knew about. Modern runtimes read the cgroup limits, but only when told to, and CPU quota is enforced by throttling within a period rather than by slowing the clock, so a service given half a CPU runs at full speed and then stalls entirely for the rest of each window, which shows up as latency spikes rather than as uniform slowness.",
+      "Control groups are also where the most common production surprise lives. A JVM or a Go runtime that inspects the machine rather than its quota will size its heap and its thread pool for every core and all the memory on the host, then get killed by the out-of-memory killer when it exceeds a limit it never knew about. Since JDK 10 the JVM reads the cgroup limits by default, and since Go 1.25 the Go runtime sizes its parallelism from the CPU limit, though Go still does not set its heap from the memory limit unless told to, and older runtimes and plenty of libraries read neither. CPU quota is enforced by throttling within a period rather than by slowing the clock, so a service given half a CPU runs at full speed and then stalls entirely for the rest of each window, which shows up as latency spikes rather than as uniform slowness.",
     ],
         why: "Containers are about reproducibility first and density second. If your deployment already produces an identical artefact, a single Go binary, a Lambda zip, the reproducibility argument is weaker and containers buy you less.",
         inPractice:
@@ -108,11 +108,11 @@ export const delivery: Card[] = [
           "Docker builds and runs containers on one machine. Kubernetes schedules them across many: restarting what fails, rolling out new versions, scaling on demand, routing traffic to whatever is currently healthy. They are not alternatives, and the question that matters is not which to choose but whether an orchestrator is needed at all.",
           "What Kubernetes genuinely gives you is a declarative control loop. You describe the desired state and controllers work continuously to make reality match it, which is why a killed pod comes back and a failed node's work moves elsewhere without anyone acting. That model is the reason it won, and it is genuinely powerful when there is a fleet to manage.",
           "The weight is equally real. Networking with its own model, ingress, RBAC, storage classes, cluster upgrades on a cadence you do not control, and an API surface large enough that expertise in it is a full-time skill. Debugging spans several layers, each with its own failure modes, and the mean time to understand an incident goes up before it comes down.",
-          "The middle option is the one most teams skip. A managed container platform, Cloud Run, ECS Fargate, App Runner, takes the same image and runs it with autoscaling, rollouts and health checking while handing you almost none of a cluster. For a handful of services with similar shapes, that is most of the benefit for a small fraction of the cost, and it covers a great many systems that reached past it.",
+          "The middle option is the one most teams skip. A managed container platform, Cloud Run, ECS Fargate, Azure Container Apps, takes the same image and runs it with autoscaling, rollouts and health checking while handing you almost none of a cluster. For a handful of services with similar shapes, that is most of the benefit for a small fraction of the cost, and it covers a great many systems that reached past it.",
           "The honest signals that Kubernetes is right: many services with different scaling profiles that benefit from bin-packing, a platform team standardising across several product teams, workloads that need scheduling features such as affinity or GPUs, or a multi-cloud requirement that is real rather than aspirational. One service and three engineers is not that list.",
           "The cost that decides it is people rather than money. A cluster needs somebody who understands it when it misbehaves at three in the morning, and if that person is also the only backend engineer, the orchestrator has been bought with the time that was going into the product.",
         ],
-        why: "Reach for Kubernetes when you have many services with different scaling profiles, need bin-packing across a fleet, or are standardising across teams. For a handful of services, a managed container platform, ECS Fargate, Cloud Run, App Runner, gives most of the benefit with a fraction of the operational cost. Choosing Kubernetes for one service is buying a scheduling problem you did not have.",
+        why: "Reach for Kubernetes when you have many services with different scaling profiles, need bin-packing across a fleet, or are standardising across teams. For a handful of services, a managed container platform, ECS Fargate, Cloud Run, Azure Container Apps, gives most of the benefit with a fraction of the operational cost. Choosing Kubernetes for one service is buying a scheduling problem you did not have.",
         diagram: {
           caption: "Same container image, three levels of orchestration",
           columns: [
@@ -285,7 +285,7 @@ export const delivery: Card[] = [
           "A container is not a thing the kernel has. It is a normal process with two sets of restrictions applied, and knowing which is which explains most of the surprising behaviour.",
           "Namespaces control what a process can see. Its own process tree, its own mounts, its own network interfaces and hostname, so the process believes it is alone on a machine. Control groups, separately, control what it can use: a ceiling on memory, a share of processor time, a cap on input and output. Visibility and consumption are different mechanisms, which is why a container can see a plausible machine while being throttled to a fraction of it.",
           "The kernel is shared by all of them. That is the whole performance argument, because there is no second operating system to boot, and it is also the security caveat, because a kernel vulnerability is reachable from inside. Where that matters, the usual answer is a lightweight virtual machine per tenant, which pays startup cost to get a real boundary back.",
-          "This also explains the classic confusion about memory limits. A process inside a container frequently reads the host's total memory from the usual places and sizes its heap against that, then gets killed when it exceeds a cgroup limit it never knew about. Modern runtimes detect the limit; older ones and plenty of libraries do not, which is why an explicit heap setting is still the safe habit.",
+          "This also explains the classic confusion about memory limits. A process inside a container frequently reads the host's total memory from the usual places and sizes its heap against that, then gets killed when it exceeds a cgroup limit it never knew about. Since JDK 10 the JVM detects the limit by default, and Go 1.25 made its CPU sizing aware of it, but Go still does not set its heap from the memory limit, and older runtimes and plenty of libraries detect none of it, which is why an explicit heap setting is still the safe habit.",
         ],
         check: {
           prompt: "What is the difference between namespaces and control groups?",
@@ -321,14 +321,14 @@ export const delivery: Card[] = [
         check: {
           prompt: "How do a request and a limit differ?",
           options: [
-            "A limit is enforced, a request only influences where it lands",
+            "A limit is a ceiling, a request is the scheduling floor",
             "A limit is advisory while a request is strictly enforced",
             "A limit and a request must always be set to the same value",
             "A limit applies to memory only and never to processor time",
           ],
           correctIndex: 0,
           explain:
-            "Requests drive scheduling, limits are enforced at runtime. Processor limits throttle and show up as latency; memory limits terminate the container, because memory cannot be throttled.",
+            "Requests drive scheduling and also set CPU weight under contention, while limits are enforced at runtime. Processor limits throttle and show up as latency; memory limits terminate the container, because memory cannot be throttled.",
         },
       },
     ],
@@ -343,7 +343,7 @@ export const delivery: Card[] = [
       {
         id: "pipeline",
         inPractice:
-          "The DORA research programme is the closest thing to evidence in this area, and it measures outcomes rather than practices: deployment frequency, lead time for changes, change failure rate and time to restore service. Pipeline duration shows up through lead time, which is why treating it as a product number rather than an infrastructure detail is defensible rather than a preference.",
+          "The DORA research programme is the closest thing to evidence in this area, and it measures outcomes rather than practices: deployment frequency, change lead time, change fail rate, failed deployment recovery time, which replaced the older time to restore measure, and deployment rework rate. Pipeline duration shows up through lead time, which is why treating it as a product number rather than an infrastructure detail is defensible rather than a preference.",
         diagram: {
           caption: "Cheap checks first, and the artefact built once",
           columns: [
@@ -364,9 +364,9 @@ export const delivery: Card[] = [
         },
         sources: [
           {
-            label: "DORA: the four key metrics",
+            label: "DORA: software delivery metrics",
             url: "https://dora.dev/guides/dora-metrics-four-keys/",
-            supports: "That lead time, deployment frequency, change failure rate and time to restore are the measured outcomes, and that they correlate with performance better than any process choice.",
+            supports: "That change lead time, deployment frequency, change fail rate, failed deployment recovery time and deployment rework rate are the five measured outcomes DORA reports.",
           },
         ],
         title: "What a pipeline should do",
@@ -379,7 +379,7 @@ export const delivery: Card[] = [
           "Flaky tests deserve a policy rather than a habit. A test that fails randomly trains everyone to press retry, which is the same as having no test, and the cost is not the flake but the credibility of every other failure. Quarantine it, fix it or delete it, and treat a rising flake rate as a defect in the pipeline rather than as weather.",
           "The build must be reproducible and the artefact must be the one that ships. Building once and promoting the same artefact through environments is what makes staging meaningful; rebuilding per environment means staging tested something adjacent to what production runs, which is a subtle way to make the whole pipeline decorative.",
       "Reproducibility has a precise meaning that most pipelines do not meet: the same input should produce a bit-for-bit identical artefact, whoever builds it and whenever. The usual leaks are timestamps, file ordering from the filesystem, absolute paths and embedded build numbers, and the usual fix is to pin them, sort them and make them deterministic. It matters beyond tidiness because it is what allows a build to be cached safely and what makes a supply chain attestation meaningful: if the artefact cannot be independently rebuilt to the same hash, a signature only proves who built it rather than what it was built from.",
-      "The other property worth designing for is the ability to go backwards quickly, because mean time to recovery matters more than build time. That means the artefact is immutable and addressed by digest rather than by a moving tag, the deployment records which digest is live, and the rollback path is exercised rather than assumed. A pipeline that can deploy in four minutes and cannot roll back without a rebuild has optimised the wrong half. The same argument applies to database changes, which is why an expand and contract migration, deployable and reversible independently of the code that uses it, is the only shape that lets the application roll back at all.",
+      "The other property worth designing for is the ability to go backwards quickly, because mean time to recovery matters more than build time. That means the artefact is immutable and addressed by digest rather than by a moving tag, the deployment records which digest is live, and the rollback path is exercised rather than assumed. A pipeline that can deploy in four minutes and cannot roll back without a rebuild has optimised the wrong half. The same argument applies to database changes, which is why an expand and contract migration, deployable and reversible independently of the code that uses it, is the safest shape for letting the application roll back.",
     ],
         why: "Pipeline duration is a product decision, not an infrastructure detail. Past roughly ten minutes people stop waiting, start batching changes, and the benefit of small deploys disappears.",
         check: {
@@ -388,7 +388,7 @@ export const delivery: Card[] = [
             "Compute spend, since every run holds a runner far longer than it needs",
             "People batch changes to avoid the wait, making each deploy bigger and riskier",
             "Flaky tests get retried instead of fixed, because a rerun is the cheap option",
-            "Feedback lands after the author has moved on, costing a context switch",
+            "Artefacts expire from the registry before the pipeline has finished running",
           ],
           correctIndex: 1,
           explain: "Slow feedback changes behaviour. Batching produces large, hard-to-debug releases, the opposite of what CI is for.",
@@ -520,7 +520,7 @@ export const delivery: Card[] = [
       {
         id: "migrations",
         inPractice:
-          "Which operations are cheap is engine-specific and not optional knowledge. On modern Postgres adding a nullable column, or one with a constant default, is a catalogue change and effectively instant, while a volatile default rewrites the table; building an index the ordinary way takes a lock that queues every query behind it, which is exactly why CREATE INDEX CONCURRENTLY exists. Setting a short lock_timeout means a migration fails quickly instead of taking the table with it.",
+          "Which operations are cheap is engine-specific and not optional knowledge. On modern Postgres adding a nullable column, or one with a constant default, is a catalogue change and effectively instant, while a volatile default rewrites the table; building an index the ordinary way takes a lock that blocks every write to the table for the whole build, which is exactly why CREATE INDEX CONCURRENTLY exists. Setting a short lock_timeout means a migration fails quickly instead of taking the table with it.",
         diagram: {
           caption: "Expand, backfill, switch, contract: each step safe with both versions",
           columns: [
@@ -550,11 +550,11 @@ export const delivery: Card[] = [
           "Schema changes and code deploys are not atomic, and cannot be. There is always a window in which old code runs against the new schema, or new code against the old one, and every migration strategy is a way of making that window harmless rather than avoiding it.",
           "Expand and contract is the pattern that works. Add the new column, deploy code that writes both old and new, backfill the existing rows, switch reads to the new column, and only then, in a later release, drop the old one. Each step is safe with either version of the code running, which is what makes the sequence longer and the outage shorter.",
           "The backfill needs its own care on a large table. Update everything in one statement and you hold a lock and generate a write burst that replicas struggle to apply; batch it in chunks with a pause between them and it takes longer and disturbs nothing. That patience is usually the difference between a migration nobody noticed and an incident report.",
-          "Locks are the second failure mode and they are database-specific. Adding a nullable column is instant on a modern Postgres, adding one with a volatile default is not. Changing a type rewrites the table. Building an index the ordinary way takes a lock that queues every query behind it, which is precisely why the concurrent variant exists. Knowing which operation is cheap on your engine is not optional knowledge for anyone deploying to it.",
+          "Locks are the second failure mode and they are database-specific. Adding a nullable column is instant on a modern Postgres, adding one with a volatile default is not. Changing a type often rewrites the table. Building an index the ordinary way takes a lock that blocks every write to the table for the whole build, which is precisely why the concurrent variant exists. Knowing which operation is cheap on your engine is not optional knowledge for anyone deploying to it.",
           "Lock queues are worse than the lock itself. A migration waiting for a long-running query holds its place in the queue, and everything arriving afterwards waits behind it, so a table that was merely busy becomes unavailable. Setting a short lock timeout means the migration fails quickly instead of taking the table with it, and failing a migration is a much better outcome than an outage.",
-          "The rule that follows: every migration should be reversible, tested against production-sized data, and separated from the code that depends on it. Splitting a rename into three deploys feels slow, and it is the only version that stays up.",
+          "The rule that follows: every migration should be reversible, tested against production-sized data, and separated from the code that depends on it. Splitting a rename into three deploys feels slow, and it is the version that reliably stays up.",
         ],
-        why: "This is the most common cause of self-inflicted deploy outages. Splitting a rename into three deploys feels slow and is the only version that stays up.",
+        why: "This is the most common cause of self-inflicted deploy outages. Splitting a rename into three deploys feels slow and is the version that reliably stays up.",
         check: {
           prompt: "Why can't you rename a column and deploy the matching code together?",
           options: [
@@ -711,7 +711,7 @@ export const delivery: Card[] = [
           "Lock-in deserves a clearer head than it usually gets. Compute and storage are close to commodities and move with effort. Managed databases move with real pain. Proprietary integration services, event buses, identity, and anything where the product is the glue, are where the cost concentrates, because they are the parts with no equivalent anywhere else. The honest question is not whether to be locked in but which lock-in is worth the leverage.",
           "Multi-cloud as a default is usually a mistake. It means building for the intersection of three platforms, so you get the least capable version of each, plus the operational burden of all of them, in exchange for a portability nobody exercises. Deliberate exceptions exist, DNS and CDN are commonly multi-vendor because outages there are total, and that is a targeted decision rather than a strategy.",
           "The pragmatic default: use managed services aggressively while the team is small, keep the genuinely portable pieces portable, and spend your architectural allowance on the decisions the cloud does not make for you.",
-      "The cost model is where cloud architecture decisions are actually made, and the line item that surprises teams is data movement rather than compute. Traffic leaving the provider is charged, traffic between availability zones is usually charged in both directions, and traffic within a zone generally is not, so a chatty service mesh spread across zones for availability can spend more on cross-zone transfer than on the instances themselves. The same arithmetic makes an architecture that keeps a request path within one zone, with replication rather than chatter across zones, both faster and cheaper, which is one of the rare cases where those align.",
+      "The cost model is where cloud architecture decisions are actually made, and the line item that surprises teams is data movement rather than compute. Traffic leaving the provider is charged, traffic between availability zones is charged by some providers in both directions, and traffic within a zone generally is not, so a chatty service mesh spread across zones for availability can add a cross-zone transfer line that is surprising next to the instance cost. The same arithmetic makes an architecture that keeps a request path within one zone, with replication rather than chatter across zones, both faster and cheaper, which is one of the rare cases where those align.",
       "Lock-in is best reasoned about as switching cost per component rather than as a single posture. Compute and object storage are close to commodity and move cheaply. A managed relational database moves with effort but the query language survives. A proprietary queue, a serverless orchestration language or a managed identity system are where the real cost sits, because the semantics have no equivalent elsewhere and the migration is a rewrite rather than a redeployment. The useful discipline is to put the pieces you would genuinely refuse to rewrite behind an interface of your own and to use everything else directly, rather than abstracting uniformly and paying that cost everywhere.",
     ],
         why: "Choosing a cloud is usually decided by existing commitments, team familiarity and pricing agreements, and seldom on technical superiority. The technical differences matter far less than the migration cost of being wrong.",
@@ -860,7 +860,7 @@ export const delivery: Card[] = [
       {
         id: "cost-drivers",
         inPractice:
-          "Netflix building Open Connect and Dropbox moving off S3 are the same calculation at different points on one curve: past some volume the provider's margin exceeds the cost of doing it yourself, and below it managed wins comfortably. Dropbox reported saving around 75 million dollars over two years after moving the majority of its storage onto its own infrastructure, which is the size the volume has to reach before the trade flips.",
+          "Netflix building Open Connect and Dropbox moving off S3 are the same calculation at different points on one curve: past some volume the provider's margin exceeds the cost of doing it yourself, and below it managed wins comfortably. Dropbox's 2018 filing attributes about 75 million dollars of lower infrastructure costs across 2016 and 2017 to its optimisation programme, after moving the majority of its storage onto its own infrastructure, which is the size the volume has to reach before the trade flips.",
         diagram: {
           caption: "The bill is mostly movement and idleness, not storage",
           columns: [
@@ -887,11 +887,16 @@ export const delivery: Card[] = [
             url: "https://www.wired.com/2016/03/epic-story-dropboxs-exodus-amazon-cloud-empire/",
             supports: "That past a certain volume the provider margin exceeds the cost of running it yourself, with Dropbox as the documented case.",
           },
+          {
+            label: "Dropbox Form S-1, 2018",
+            url: "https://www.sec.gov/Archives/edgar/data/1467623/000119312518055809/d451946ds1.htm",
+            supports: "That Dropbox reported infrastructure cost decreases of 39.5 million dollars in 2016 and 35.1 million dollars in 2017 from its infrastructure optimisation, the move off AWS.",
+          },
         ],
         title: "Where cloud bills actually come from",
         level: "advanced",
         body: [
-          "Egress is the most commonly underestimated line on a cloud bill. Data leaving the provider is charged per gigabyte while data arriving is usually free, and serving media directly from object storage costs several times what the same traffic costs through a CDN. Cross-zone and cross-region transfer is charged too, so a chatty architecture spread across zones pays for its own internal conversation.",
+          "Egress is the most commonly underestimated line on a cloud bill. Data leaving the provider is charged per gigabyte while data arriving is usually free, and serving media directly from object storage means every request pays egress, while a CDN serves most requests from cache so the origin is charged for far fewer bytes. Cross-zone and cross-region transfer is charged too, so a chatty architecture spread across zones pays for its own internal conversation.",
           "Idle provisioned capacity is next, and it is the quietest. Instances and databases sized for a peak that happens twice a year run at that size for the other 363 days. Non-production environments running at production size overnight and at weekends are the same waste with fewer excuses, and switching them off on a schedule is usually the fastest saving available.",
           "Then there is the tax on inattention: unattached volumes, old snapshots, forgotten load balancers, log retention set to forever, data sitting in an expensive storage class years after anyone read it. None of these is architecture; all of them are somebody's afternoon and a recurring charge until someone spends it.",
           "Managed services trade money for operational time, and that trade is excellent for a small team and increasingly poor at large volume, which is why big companies eventually build their own. Netflix building Open Connect and Dropbox moving off S3 are the same calculation at different points on the same curve: past some volume the provider's margin exceeds the cost of doing it yourself, and below it managed wins comfortably.",
@@ -905,10 +910,10 @@ export const delivery: Card[] = [
             "Put a CDN in front, so most requests never reach origin and incur egress",
             "Move the images to a cheaper storage class, since they are read rarely",
             "Serve smaller derivatives, so each request transfers far fewer bytes",
-            "Move to a provider with free egress, which removes the charge entirely",
+            "Raise the instance size, since egress is billed by compute capacity used",
           ],
           correctIndex: 0,
-          explain: "Egress is the cost. A CDN both reduces origin egress and usually charges less per gigabyte for what it does serve.",
+          explain: "Egress is the cost. A CDN serves most requests from cache, so far fewer bytes leave the origin.",
         },
         checks: [
           {

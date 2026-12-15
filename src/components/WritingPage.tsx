@@ -66,6 +66,7 @@ export function WritingPage() {
                 {items.map((a) => (
                   <IndexItem
                     key={a.id}
+                    event="article_click"
                     tone={MODE_TONE[gi % MODE_TONE.length]}
                     kicker={`${a.publication} / ${a.date}`}
                     title={a.title}

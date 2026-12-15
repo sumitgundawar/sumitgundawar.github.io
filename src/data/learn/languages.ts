@@ -435,7 +435,7 @@ export const languages: Card[] = [
         level: "advanced",
         body: [
           "Big O describes how the cost of an operation grows with the size of the input, and it deliberately ignores constants. That is its strength and the source of most of its misuse: it tells you which algorithm wins as n grows, and it says nothing about which is faster for the n you actually have. A linear scan of 50 items beats a hash lookup with an expensive hash function, and both are irrelevant next to one network call.",
-          "The growth rates worth recognising on sight are constant, logarithmic, linear, linearithmic, quadratic and exponential. The useful boundary is between quadratic and everything below it: at a million items, an n log n algorithm does roughly twenty million operations and a quadratic one does a trillion. That is the difference between a second and a fortnight, and it is why nested loops over large collections are the first thing to look for.",
+          "The growth rates worth recognising on sight are constant, logarithmic, linear, linearithmic, quadratic and exponential. The useful boundary is between quadratic and everything below it: at a million items, an n log n algorithm does roughly twenty million operations and a quadratic one does a trillion. That is the difference between a second and most of a day, and it is why nested loops over large collections are the first thing to look for.",
           "Space complexity gets less attention and causes at least as many incidents. Loading a whole file into memory works until the file is larger than the container's limit, and the failure is an abrupt kill rather than a slow response. Streaming, processing in chunks, and paginating are the answers, and they are much easier to build in from the start than to retrofit.",
           "Then there is amortised cost, which is where dynamic arrays and hash maps live. Appending to a dynamic array is usually constant time and occasionally linear when it grows and copies, and the average across many appends stays constant. That is fine for throughput and not fine for latency: the request that triggers the resize pays for all the ones that did not, which is the same shape as a garbage collection pause and matters for the same reason.",
         ],
@@ -452,7 +452,7 @@ export const languages: Card[] = [
             [
               { id: "inst", label: "Instant", kind: "service" },
               { id: "sec", label: "About a second", kind: "service" },
-              { id: "wk", label: "About a fortnight", kind: "external", alternative: true },
+              { id: "wk", label: "About half a day", kind: "external", alternative: true },
             ],
           ],
           edges: [
@@ -539,10 +539,10 @@ export const languages: Card[] = [
         level: "advanced",
         body: [
           "Python has one uniform rule underneath its syntax: every value is an object with a type, and every operator is a method call. Adding two numbers calls __add__, indexing calls __getitem__, len calls __len__, and a for loop calls __iter__ and then __next__ until it is told to stop. Once you know that, the language stops having special cases and starts having a small set of protocols.",
-          "This is what makes user-defined types feel native. Implement __len__ and __getitem__ and your class works with len, indexing, slicing and iteration. Implement __enter__ and __exit__ and it works with with. There is no interface to declare and nothing to inherit from; the method being present is the entire contract, which is duck typing made explicit.",
+          "This is what makes user-defined types feel native. Implement __len__ and __getitem__ and your class works with len, indexing, iteration and the in operator, and with slicing once __getitem__ accepts a slice object. Implement __enter__ and __exit__ and it works with with. There is no interface to declare and nothing to inherit from; the method being present is the entire contract, which is duck typing made explicit.",
           "Names are bindings rather than boxes. Assignment binds a name to an object; it never copies. Two names can refer to the same list, and mutating through one is visible through the other. The identity operator is checks whether two names refer to the same object, while == asks the objects whether they are equal, and confusing the two produces bugs that appear to depend on the value being tested.",
           "Memory is managed by reference counting plus a cycle collector. An object is freed the moment its last reference goes away, which is why files closed by scope exit usually work in CPython and are not guaranteed by the language. Reference cycles need the collector, which runs periodically, so a class with __del__ and a cycle can keep memory alive far longer than the code suggests.",
-      "Attribute lookup is where the data model becomes a performance story. A normal instance keeps its attributes in a per-instance dictionary, so every object pays for a hash table and every lookup walks the type's method resolution order before falling back to it. Declaring __slots__ replaces that dictionary with a fixed array of descriptors, typically cutting per-instance memory substantially and making attribute access a direct offset. The cost is that instances can no longer grow attributes dynamically, which is usually what you wanted anyway for a class that exists in millions of copies.",
+      "Attribute lookup is where the data model becomes a performance story. A normal instance historically kept its attributes in a per-instance dictionary, and every lookup walks the type's method resolution order before falling back to it. Recent CPython versions store attribute values inline and share keys between instances of a class, which has narrowed the gap, so the memory saved by __slots__ is much smaller than it was before 3.11 and often negligible for ordinary classes. Declaring __slots__ still removes the per-instance dictionary, which matters most for a class with millions of instances. The cost is that instances can no longer grow attributes dynamically, which is usually what you wanted anyway for a class that exists in millions of copies.",
       "Reference counting has two consequences the language does not advertise. Every assignment and every function call mutates counters, which is real work and is part of why CPython is slow relative to compiled languages, and those counters make naive free-threading unsafe, which is the reason the global interpreter lock existed for so long. The cycle collector exists because reference counting alone cannot reclaim a cycle, so an object graph that refers to itself waits for a generational pass rather than being freed deterministically. Holding a reference in a cache or a closure you forgot about is how a supposedly deterministic runtime develops a slow leak.",
     ],
         why: "The protocols are the language. Learning the dunder methods turns Python from a collection of conveniences into a system where your own types behave exactly like the built-in ones, which is the difference between writing Python and writing another language in Python syntax.",
@@ -573,7 +573,7 @@ export const languages: Card[] = [
         check: {
           prompt: "A class implements __len__ and __getitem__. What does it get for free?",
           options: [
-            "Iteration, indexing and slicing, since the syntax calls those methods",
+            "Iteration and indexing, since the syntax calls those methods",
             "Equality and hashing, both derived from the length and the contents",
             "Sorting, because Python can order any object that reports a length",
             "Membership testing alone, the one protocol that __len__ enables",
@@ -624,13 +624,13 @@ export const languages: Card[] = [
       {
         id: "python-mutable-defaults",
         inPractice:
-          "This is exactly why the standard library's dataclasses refuse a mutable default outright and require a default_factory instead: the language's evaluation rule cannot be changed, so the library makes the mistake impossible to express rather than documenting it. Ruff and the older flake8 bugbear rules flag the bare version in ordinary functions for the same reason.",
+          "This is exactly why the standard library's dataclasses refuse an unhashable default such as a list outright and require a default_factory instead: the language's evaluation rule cannot be changed, so the library makes the mistake impossible to express rather than documenting it. Ruff and the older flake8 bugbear rules flag the bare version in ordinary functions for the same reason.",
         title: "Mutability and the default argument trap",
         level: "intermediate",
         body: [
           "A default argument is evaluated once, when the function is defined, not each time it is called. A function declared with an empty list as a default therefore shares one list across every call that omits the argument, so items appended in one call are visible in the next. It looks like the function is remembering things, and in a sense it is.",
           "The fix is the idiom you see everywhere: default to None and create the real value inside the body. It looks like ceremony until you know why it exists, at which point it stops looking like a style choice.",
-          "The same underlying fact, that names bind to objects rather than copy them, explains most other surprises. Slicing a list gives you a shallow copy, so the outer list is new and the inner objects are shared; copy.deepcopy exists for when that matters. A tuple is immutable in that its bindings cannot be changed, and a tuple containing a list still lets you mutate that list, which is why a tuple of mutable objects is not hashable in the way people expect.",
+          "The same underlying fact, that names bind to objects rather than copy them, explains most other surprises. Slicing a list gives you a shallow copy, so the outer list is new and the inner objects are shared; copy.deepcopy exists for when that matters. A tuple is immutable in that its bindings cannot be changed, and a tuple containing a list still lets you mutate that list, which is why a tuple containing a list is not hashable even though the tuple itself cannot change.",
           "This is also where class attributes catch people. An attribute assigned in the class body belongs to the class, so every instance shares it, and mutating it through one instance changes it for all of them. Assigning to it through an instance creates a new instance attribute that shadows the class one, so the two look identical in code and behave differently, which is a genuinely difficult bug to see by reading.",
         ],
         why: "Every one of these is the same fact wearing a different hat: Python binds names to objects and does not copy. Learning the rule once means recognising the pattern in the default argument, the shallow copy, the shared class attribute and the tuple that is not as immutable as it looks.",
@@ -706,7 +706,7 @@ export const languages: Card[] = [
       {
         id: "python-comprehensions",
         inPractice:
-          "itertools is where the lazy patterns already exist, and reaching for it is usually better than writing the loop: chain to concatenate without materialising, islice to take a window from something infinite, groupby over a sorted stream, tee to fork one iterator. Each keeps the constant-memory property that a generator gives, which a list comprehension in the middle of a pipeline quietly discards.",
+          "itertools is where the lazy patterns already exist, and reaching for it is usually better than writing the loop: chain to concatenate without materialising, islice to take a window from something infinite, groupby over a sorted stream, tee to fork one iterator. Most keep the constant-memory property that a generator gives, though tee must buffer whatever one branch has read ahead of the others. A list comprehension in the middle of a pipeline quietly discards the property altogether.",
         title: "Comprehensions, generators and laziness",
         level: "intermediate",
         body: [
@@ -806,7 +806,7 @@ export const languages: Card[] = [
         body: [
           "CPython has a global interpreter lock: one thread executes Python bytecode at a time, per interpreter. Threads are therefore real operating system threads that take turns, which means threading gives you concurrency and not parallelism for anything that computes. Four threads doing arithmetic on four cores run at roughly the speed of one.",
           "The lock is released around blocking operations, which is why threading is still the right tool for IO. A thread waiting on a socket, a file or a database has released the lock, so other threads run. For a program that spends its time waiting, threads work exactly as you would hope, and asyncio does the same job with less memory per task and explicit switch points.",
-          "For CPU-bound work the answer is more than one interpreter: multiprocessing, or a process pool, so each process has its own lock and its own memory. The cost is that arguments and results are pickled and copied between processes, so the work per task has to be large enough to be worth the transfer. The other answer is to leave Python for the hot loop, which is what NumPy, Polars and every serious numeric library already do by releasing the lock and running C.",
+          "For CPU-bound work the answer is more than one interpreter: multiprocessing, or a process pool, so each process has its own lock and its own memory. The cost is that arguments and results are pickled and copied between processes, so the work per task has to be large enough to be worth the transfer. The other answer is to leave Python for the hot loop, which is what NumPy, Polars and every serious numeric library already do by releasing the lock and running compiled code.",
           "This is changing, and it is worth being precise about how far. PEP 703 added a free-threaded build in Python 3.13, where the interpreter lock is genuinely absent and threads run on separate cores. It shipped as experimental; PEP 779 moved it to officially supported in Python 3.14. It is still not the default build, single-threaded code pays a small penalty for it, and a long tail of C extensions has to be made thread-safe before it is boring. So the practical advice stands for now, threads for waiting and processes for computing, while the reason behind it is being removed underneath.",
         ],
         why: "The GIL is the reason a Python program that looks parallel is not, and the reason the standard advice is threads for waiting and processes for computing. Knowing which of the two your workload is decides the concurrency model before any code is written.",
@@ -943,16 +943,16 @@ export const languages: Card[] = [
         },
         checks: [
           {
-            prompt: "Why should external data start life as unknown rather than as a declared type?",
+            prompt: "Why should external data start life as object rather than as a declared type?",
             options: [
               "A declared type is an assertion, and the data may not match it",
-              "unknown is faster to check, since the checker skips its members",
+              "object is faster to check, since the checker skips its members",
               "Declared types cannot be narrowed once they have been assigned",
               "External data is always a string until it has been parsed",
             ],
             correctIndex: 0,
             explain:
-              "Annotations are erased, so nothing verifies a payload against the type it claims. Starting from a type that forces you to establish what you have is the difference between documentation and safety.",
+              "Annotations are recorded in __annotations__ but never checked by the interpreter, so nothing verifies a payload against the type it claims. Starting from a type that forces you to establish what you have is the difference between documentation and safety.",
           },
           {
             prompt: "What does Protocol add that a base class does not?",
@@ -1000,7 +1000,7 @@ export const languages: Card[] = [
           {
             label: "MDN: Long Tasks API",
             url: "https://developer.mozilla.org/en-US/docs/Web/API/PerformanceLongTaskTiming",
-            supports: "That work holding the main thread for more than 50ms is reported as a long task, which is the threshold at which interaction starts to feel broken.",
+            supports: "That work holding the main thread for 50ms or more is reported as a long task.",
           },
         ],
         title: "The event loop",
@@ -1010,7 +1010,7 @@ export const languages: Card[] = [
           "The rule that follows is that nothing else happens while your code runs. A loop that takes 300 milliseconds blocks rendering, input handling and every pending callback for 300 milliseconds. On a page, that is a frozen interface; in Node, that is every concurrent request waiting. This is the single most important operational fact about the language.",
           "Not all queued work is equal. Promises resolve on the microtask queue, which is drained completely after the current task and before the next one, while setTimeout schedules a macrotask that waits its turn. So a promise chain that never awaits anything real can starve the timer queue, and a setTimeout with zero delay still runs after every pending promise callback.",
           "Async and await do not add threads. They mark the points where a function may pause and let the loop run something else, then resume. That is why an await inside a loop serialises the whole loop, and why Promise.all is the difference between ten sequential requests and ten concurrent ones. The work is still on one thread; only the waiting overlaps.",
-      "The microtask rule has a starvation case that is easy to write by accident. Because the microtask queue is drained completely before the loop takes the next macrotask, a promise chain that schedules another promise on resolution never yields, so timers never fire, rendering never happens and the page appears frozen while the engine is busy. This is the mechanism behind an unresponsive tab that shows no long task in a profile, and it is why chunked work should yield through setTimeout or scheduler.yield rather than through an awaited promise that resolves immediately.",
+      "The microtask rule has a starvation case that is easy to write by accident. Because the microtask queue is drained completely before the loop takes the next macrotask, a promise chain that schedules another promise on resolution never yields, so timers never fire, rendering never happens and the page appears frozen while the engine is busy. This is the mechanism behind an unresponsive tab in which one task never ends, so the Long Tasks API, which reports a task only when it completes, never flags it, and it is why chunked work should yield through setTimeout or scheduler.yield rather than through an awaited promise that resolves immediately.",
       "In the browser the loop is also tied to the frame, which changes what a budget means. Rendering happens between tasks, so at sixty frames a second the whole of layout, paint and any of your JavaScript has to fit in sixteen milliseconds, and requestAnimationFrame callbacks run just before layout while a ResizeObserver runs after it. On the server the same single-threaded model means one synchronous JSON parse of a large payload blocks every concurrent request on that process, which is why CPU-bound work belongs in a worker thread and why the health check endpoint going quiet is often the first symptom.",
     ],
         why: "One thread means the cost of any slow synchronous operation is paid by everything else in the program. Knowing what yields and what does not is the difference between a page that stays responsive and one that freezes for reasons nobody can see in the code.",
@@ -1275,7 +1275,7 @@ export const languages: Card[] = [
         level: "advanced",
         body: [
           "TypeScript checks shapes rather than names. If an object has the properties a type requires, it satisfies that type, whether or not anyone declared a relationship. That is structural typing, and it is why you can pass an object literal to a function expecting an interface without implementing anything, and why two identically shaped types from different libraries are interchangeable.",
-          "The second fact is that all of it is erased. Types exist during compilation and produce no runtime code at all, so nothing checks a value at the boundary of the program unless you write that check. An API response cast as a User is a User as far as the compiler is concerned and whatever the server actually sent as far as the program is concerned, which is where a large share of production TypeScript errors come from.",
+          "The second fact is that the types are erased, and the few constructs that carry values, such as enums, namespaces and constructor parameter properties, are the exceptions that do emit JavaScript. Types exist during compilation and produce no runtime code at all, so nothing checks a value at the boundary of the program unless you write that check. An API response cast as a User is a User as far as the compiler is concerned and whatever the server actually sent as far as the program is concerned, which is where a large share of production TypeScript errors come from.",
           "The tools for closing that gap are narrowing and validation. Type guards, discriminated unions and the unknown type let you start from I do not know what this is and prove what it is with code the compiler follows. Using unknown rather than any for external data is the single highest-value habit: any switches the checker off silently, unknown forces you to establish what you have before using it.",
           "Beyond that, the type system is expressive enough to encode real rules: unions to make invalid states unrepresentable, generics to keep containers honest, mapped and conditional types to derive one shape from another so they cannot drift apart. It is also expressive enough to write types nobody can read, and the point at which a type needs a comment to explain it is usually the point to simplify it.",
         ],
@@ -1470,7 +1470,7 @@ export const languages: Card[] = [
     ],
         why: "Thinking in sets rather than in loops is what separates SQL that works from SQL that works on the test data. The two failure modes to recognise are a left join demoted to an inner join by a WHERE clause, and totals inflated by a one-to-many join.",
         inPractice:
-          "Every relational engine exposes its plan through EXPLAIN, which is the tool that turns arguments about query style into evidence. Reading one is the fastest way to learn what the optimiser actually does with a join, as opposed to what the syntax implies.",
+          "Every mainstream relational engine can show its plan, usually through EXPLAIN, which is the tool that turns arguments about query style into evidence. Reading one is the fastest way to learn what the optimiser actually does with a join, as opposed to what the syntax implies.",
         diagram: {
           caption: "A condition on the outer side belongs in ON, not in WHERE",
           columns: [
@@ -1497,9 +1497,9 @@ export const languages: Card[] = [
           prompt: "A LEFT JOIN stops returning unmatched rows after a filter is added. Why?",
           options: [
             "The filter references the right table in WHERE, discarding the null rows",
-            "Left joins are converted to inner joins when the result set is filtered",
+            "Left joins always become inner joins once the result is filtered",
             "The filter changed the join order, so the right table became the left",
-            "Null values fail every comparison, so filtered rows are always excluded",
+            "Null never matches any filter, so filtered rows are always excluded",
           ],
           correctIndex: 0,
           explain:
@@ -1550,13 +1550,13 @@ export const languages: Card[] = [
         level: "intermediate",
         body: [
           "An index is a sorted structure, usually a B-tree, that lets the database find rows without reading the whole table. It costs storage and slows writes, because every insert and update maintains it, which is why indexing every column is not a strategy.",
-          "Composite indexes have an ordering rule that decides half of real query performance: an index on (customer_id, created_at) can serve a lookup by customer, and by customer and date together, and cannot serve a lookup by date alone. It is a phone book sorted by surname then first name. Choosing the column order is choosing which queries the index can answer.",
+          "Composite indexes have an ordering rule that decides half of real query performance: an index on (customer_id, created_at) can serve a lookup by customer, and by customer and date together, and cannot seek on a date alone, though some engines can scan or skip through the index instead. It is a phone book sorted by surname then first name. Choosing the column order is choosing which queries the index can answer.",
           "Indexes are also easy to disable by accident. Wrapping a column in a function, comparing it to a different type, or starting a LIKE pattern with a wildcard all force a scan, because the index is sorted by the raw value and the query is asking about something else. Most sudden slowdowns after an innocent change are one of those three.",
-          "The way to know rather than guess is EXPLAIN, ideally with ANALYZE so the numbers are measured rather than estimated. What to look for is short: a sequential scan on a large table, an estimated row count far from the actual one, which means the statistics are stale, and a nested loop over many rows where a hash join would be cheaper. A covering index, one that contains every column the query needs, lets the database answer without touching the table at all, which is the largest single win available on a hot read path.",
+          "The way to know rather than guess is EXPLAIN, ideally with ANALYZE so the numbers are measured rather than estimated. What to look for is short: a sequential scan on a large table, an estimated row count far from the actual one, which means the statistics are stale, and a nested loop over many rows where a hash join would be cheaper. A covering index, one that contains every column the query needs, usually lets the database answer without touching the table, which is the largest single win available on a hot read path.",
         ],
         why: "Indexes are the difference between a query that scales and one that works until the table grows. The ordering rule for composite indexes and the three ways to accidentally disable one cover most of what goes wrong in practice.",
         inPractice:
-          "Postgres records how often each index is scanned, so identifying the ones that have never been used is a query rather than an opinion. Dropping those speeds up every write and risks nothing that was being read.",
+          "Postgres records how often each index is scanned, so identifying the ones that have never been used is a query rather than an opinion. Dropping those, once you have checked that they back no constraint and that the counters cover a full business cycle on every replica, speeds up every write.",
         diagram: {
           caption: "A composite index serves a prefix of its columns, not any subset",
           columns: [
@@ -1564,7 +1564,7 @@ export const languages: Card[] = [
             [
               { id: "q1", label: "customer_id = 7", sub: "seeks", kind: "service" },
               { id: "q2", label: "customer + date", sub: "seeks", kind: "service" },
-              { id: "q3", label: "created_at only", sub: "scans", kind: "service", alternative: true },
+              { id: "q3", label: "created_at only", sub: "scans or skips", kind: "service", alternative: true },
             ],
             [{ id: "tbl", label: "Table", sub: "read only where needed", kind: "data" }],
           ],
@@ -1576,7 +1576,7 @@ export const languages: Card[] = [
           ],
         },
         check: {
-          prompt: "An index on (customer_id, created_at) exists. Which query cannot use it?",
+          prompt: "An index on (customer_id, created_at) exists. Which query cannot seek efficiently on it?",
           options: [
             "One filtering by customer_id and ordering the result by created_at",
             "One filtering by customer_id alone with no date condition at all",
@@ -1641,11 +1641,11 @@ export const languages: Card[] = [
           "GROUP BY collapses rows into one row per group, and every selected column must either be in the group or inside an aggregate, because there is no sensible answer otherwise. WHERE filters rows before grouping and HAVING filters groups after it, which is the distinction that decides whether a query is filtering the input or the result.",
           "Window functions do the other thing people want, which is to compute across related rows while keeping every row. A running total, a rank within each customer, the difference from the previous row, the average over a trailing seven days: each is one OVER clause. Before window functions the same results needed a self-join or application code, and both were slower and harder to read.",
           "The three parts of a window are worth learning as a unit: PARTITION BY chooses the group, ORDER BY chooses the order within it, and the frame chooses how many rows around the current one to include. ROW_NUMBER, RANK and DENSE_RANK differ only in how they treat ties, and choosing wrongly is a quiet way to lose or duplicate rows in a top-N-per-group query.",
-          "That top-N-per-group pattern is the one to remember, because it appears constantly: number the rows within each partition by the ordering you care about, then keep those numbered at or below N. It replaces a correlated subquery that gets slower with every group, and it reads as what it does.",
+          "That top-N-per-group pattern is the one to remember, because it appears constantly: number the rows within each partition by the ordering you care about, then keep those numbered at or below N. On most engines it replaces a correlated subquery that gets slower with every group, though a correlated or lateral query with a limit over a suitable index can win when there are few groups and many rows in each, and it reads as what it does.",
         ],
         why: "Window functions cover the space between one row per row and one row per group, which is where most reporting questions live. Knowing them turns queries that would need application code into a single statement the database can plan.",
         inPractice:
-          "Window functions have been in the SQL standard since 2003 and are now in every major engine including SQLite. The top-N-per-group pattern built on ROW_NUMBER is the one worth memorising, because it replaces a correlated subquery that degrades with every group added.",
+          "Window functions have been in the SQL standard since 2003 and are now in every major engine including SQLite. The top-N-per-group pattern built on ROW_NUMBER is the one worth memorising, because it often replaces a correlated subquery that degrades with every group added.",
         diagram: {
           caption: "Grouping collapses rows; a window keeps them",
           columns: [
@@ -1671,12 +1671,12 @@ export const languages: Card[] = [
           options: [
             "GROUP BY customer with an aggregate that returns the latest three orders",
             "ROW_NUMBER partitioned by customer, ordered by date, filtered to three",
-            "A correlated subquery selecting the three latest orders for each customer",
+            "A correlated subquery that returns every order, then filters by date",
             "DISTINCT ON the customer column, ordered so recent orders come first",
           ],
           correctIndex: 1,
           explain:
-            "Grouping collapses the rows you want to keep. Numbering within each partition and filtering the numbers is the standard top-N-per-group pattern, and it plans far better than a correlated subquery.",
+            "Grouping collapses the rows you want to keep. Numbering within each partition and filtering the numbers is the standard top-N-per-group pattern, and it reads as what it does.",
         },
         checks: [
           {
@@ -1819,7 +1819,7 @@ export const languages: Card[] = [
           "A schema is the one place a rule can be enforced for every writer, including the script somebody runs by hand at midnight and the service written next year by someone who never read your validation code. That is the argument for putting constraints in the database rather than only in the application: application checks hold for the paths that remember them, and constraints hold for all of them.",
           "The ones that earn their keep are unremarkable. NOT NULL, so a column that must have a value cannot quietly hold nothing. Foreign keys, so a row cannot reference something that does not exist. Unique constraints, which are the honest way to express at most one of these and are also how you make an upsert safe under concurrency. CHECK constraints for the small invariants, such as a quantity that cannot be negative.",
           "Nullable columns deserve more suspicion than they get, because NULL is not a value but the absence of one, and it propagates: any comparison with it is unknown rather than false, so a filter excluding one value also excludes the nulls unless you say otherwise. Every nullable column is a branch in every query that touches it, so the question is always whether absence is genuinely a state this thing can be in.",
-          "Choose types deliberately rather than by habit. A timestamp with a time zone rather than without, because the version without one stores an instant with no way of knowing what it meant. Text rather than a guessed length limit, since the constraint belongs where it can be validated with a reason. A decimal type or integer minor units for money. An enumerated type or a lookup table for a fixed set, so a typo is rejected rather than persisted.",
+          "Choose types deliberately rather than by habit. A timestamp with a time zone rather than without, because the version without one stores a wall-clock reading with no way of knowing which zone it was read in. Text rather than a guessed length limit, since the constraint belongs where it can be validated with a reason. A decimal type or integer minor units for money. An enumerated type or a lookup table for a fixed set, so a typo is rejected rather than persisted.",
           "Migrations are part of the design, not an afterthought. Every change should be reversible, applied in a version-controlled sequence rather than by hand on a console, and safe with both the old and the new application running, which is what expand and contract exists for. A schema that can only be changed during downtime is a schema that stops changing.",
         ],
         why:
@@ -2014,7 +2014,7 @@ export const languages: Card[] = [
           "The collections framework is small enough to hold in your head and the choices matter more than the syntax. ArrayList is a growable array: constant-time access by index, linear removal from the middle. LinkedList is almost never the right answer despite what its name suggests, because pointer chasing loses to cache locality on modern hardware. HashMap is the workhorse. TreeMap keeps keys sorted, which is what you want when the question includes everything between two values.",
           "The contract that catches people is between equals and hashCode. Two objects that are equal must return the same hash code, or a HashMap will look in the wrong bucket and fail to find something it is holding. Override one and you must override the other, which is why records exist: a record generates both from its components and removes the whole category.",
           "Mutable keys break the same machinery from the other direction. Put an object in a HashSet, change a field that participates in its hash, and the object is now in the wrong bucket: still present, unreachable by lookup, and it will not be found by contains even though iteration will show it. Keys should be immutable, which in practice means records or classes with final fields.",
-          "HashMap's implementation is worth one sentence of knowledge: buckets hold a linked list and convert to a balanced tree once enough entries collide, which turns a degenerate O(n) bucket into O(log n) and defuses the collision attack that this change was introduced to address.",
+          "HashMap's implementation is worth one sentence of knowledge: buckets hold a linked list and convert to a balanced tree once enough entries collide, which turns a degenerate O(n) bucket into O(log n) when the keys are Comparable and defuses the collision attack that this change was introduced to address.",
           "Two habits save real time. Prefer the interface as the declared type, so List rather than ArrayList, because it keeps the implementation a choice rather than a commitment. And be deliberate about mutability: List.of returns an immutable list, Collections.unmodifiableList wraps a mutable one in a view that still changes underneath you, and confusing the two produces a defensive copy that defends nothing.",
         ],
         why: "The equals and hashCode contract is the one piece of Java that will silently lose data in a collection rather than throwing, and mutable keys are the version of it that survives code review. Both are removed by making key types immutable, which is what records were added for.",
@@ -2071,8 +2071,8 @@ export const languages: Card[] = [
             prompt: "What is the difference between List.of and Collections.unmodifiableList?",
             options: [
               "One is immutable; the other is a view that can change underneath you",
-              "One is thread safe; the other requires external synchronisation",
-              "One permits null elements; the other rejects them at construction",
+              "One is allocated on the stack; the other lives on the heap",
+              "One sorts its elements; the other keeps insertion order",
               "One is lazily evaluated; the other copies its argument eagerly",
             ],
             correctIndex: 0,
@@ -2089,7 +2089,7 @@ export const languages: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Treeifying turns a degenerate bucket from linear to logarithmic. It was added to defuse deliberate collision attacks, and it also quietly rescues a badly written hashCode.",
+              "Treeifying turns a degenerate bucket from linear to logarithmic. It was added to defuse deliberate collision attacks, and for Comparable keys it also softens the damage of a badly written hashCode.",
           },
         ],
       },
@@ -2104,7 +2104,7 @@ export const languages: Card[] = [
           {
             label: "JEP 377: ZGC, a scalable low-latency garbage collector",
             url: "https://openjdk.org/jeps/377",
-            supports: "That ZGC does most of its work concurrently and holds pauses low largely independently of heap size, at some cost in throughput.",
+            supports: "That ZGC does most of its work concurrently and holds pauses low largely independently of heap size.",
           },
         ],
         title: "Garbage collection and pauses",
@@ -2112,13 +2112,13 @@ export const languages: Card[] = [
         body: [
           "Garbage collection removes a category of bug rather than a category of work. Nothing is freed by hand, so use-after-free and double-free do not exist, and in exchange the runtime decides when to reclaim memory, which means it sometimes decides during a request you cared about.",
           "The observation the collectors are built on is that most objects die young. Allocation happens in a small young region, collection there is cheap because it copies the few survivors rather than visiting the many dead, and anything that survives repeatedly is promoted to an older region collected far less often. That generational split is why allocating short-lived objects in Java is much cheaper than intuition suggests.",
-          "The collector you get by default is G1, which divides the heap into regions and collects those with the most garbage first, aiming at a pause time goal you can set rather than a fixed schedule. For workloads that cannot tolerate pauses at all, ZGC and Shenandoah do most of their work concurrently with the application and hold pauses to a small number of milliseconds regardless of heap size, at the cost of some throughput.",
+          "The collector you get by default on a server-class machine, meaning at least two processors and about 1.8GB of memory, is G1, which divides the heap into regions and collects those with the most garbage first, aiming at a pause time goal you can set rather than a fixed schedule. For workloads that cannot tolerate pauses at all, ZGC and Shenandoah do most of their work concurrently with the application and hold pauses to around a millisecond or less regardless of heap size, at the cost of some throughput.",
           "What actually causes trouble is rarely the collector's algorithm. It is a memory leak wearing a different name: a cache with no eviction, a listener never unregistered, a thread-local on a pooled thread, a static map that only grows. The heap fills, the collector runs more and more often to reclaim less and less, and the service spends its time collecting rather than working before it finally fails.",
           "So the useful skill is reading the evidence rather than tuning flags. Allocation rate, pause time distribution, and the size of the old generation after each full collection: if that last number is rising over hours, you have a leak and no collector setting will help. A heap dump names the objects and what is holding them, which is the answer rather than the symptom.",
         ],
         why: "Tuning collector flags is where people start and it is almost never the fix. The two things worth knowing are that short-lived allocation is cheap by design, and that a rising post-collection heap size is a leak, which is a code problem that no amount of configuration will collect around.",
         inPractice:
-          "G1 has been the default since Java 9, and ZGC exists for the case where pause time matters more than throughput, holding pauses low even on very large heaps. Choosing between them is a workload question; reaching for either before reading an allocation profile is a guess.",
+          "G1 has been the default on server-class machines since Java 9, with smaller machines getting the serial collector, and ZGC exists for the case where pause time matters more than throughput, holding pauses low even on very large heaps. Choosing between them is a workload question; reaching for either before reading an allocation profile is a guess.",
         diagram: {
           caption: "Most objects die young, and the exceptions are the problem",
           columns: [
@@ -2297,7 +2297,7 @@ export const languages: Card[] = [
           {
             label: "Java tutorials: type erasure and its restrictions",
             url: "https://docs.oracle.com/javase/tutorial/java/generics/erasure.html",
-            supports: "That generic type parameters are erased after compilation, which is why the type cannot be recovered at run time and why a type token is needed to deserialise into a generic collection.",
+            supports: "That generic type parameters are erased after compilation, which is why the type cannot be recovered from an instance at run time.",
           },
         ],
         title: "Generics, erasure and what survives to run time",
@@ -2394,29 +2394,34 @@ export const languages: Card[] = [
         id: "go-goroutines",
         sources: [
           {
+            label: "Go wiki: code review comments, goroutine lifetimes",
+            url: "https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes",
+            supports: "The rule that a goroutine's lifetime should be clear before it is started.",
+          },
+          {
             label: "Go blog: Go concurrency patterns, context",
             url: "https://go.dev/blog/context",
-            supports: "The rule that a goroutine's lifetime should be clear before it is started, and that a context is the usual mechanism for saying how it stops.",
+            supports: "That a context's Done channel is the usual mechanism for telling a request's goroutines to stop.",
           },
         ],
         title: "Goroutines and the scheduler",
         level: "advanced",
         body: [
-          "A goroutine is a function running concurrently, started by putting go in front of a call. It begins with a stack of about two kilobytes that grows and shrinks as needed, which is why a program can hold hundreds of thousands of them where the same number of operating system threads would exhaust the machine.",
+          "A goroutine is a function running concurrently, started by putting go in front of a call. It begins with a small stack, a minimum of about two kilobytes, that grows and shrinks as needed, which is why a program can hold hundreds of thousands of them where the same number of operating system threads would exhaust the machine.",
           "The runtime multiplexes them onto a small number of operating system threads, one per available core by default. When a goroutine blocks on a channel or on IO the scheduler runs something else on that thread, and when it blocks in a system call the runtime can hand the thread's queue of work to another thread entirely. All of it is invisible from the code, which is the point: you write blocking code and get non-blocking behaviour.",
           "What is not invisible is that goroutines are not free of responsibility. Starting one without knowing how it ends is the standard Go bug: a goroutine blocked forever on a channel nobody will send to is a leak, holding its stack and whatever it captured, and nothing will report it. Every goroutine wants an answer to how it stops, usually a context or a closed channel.",
           "There is also no supervision. An unrecovered panic in any goroutine takes the whole process down, not just that goroutine, so a background worker doing risky work needs its own recover at its top level. And a goroutine's result has to be delivered deliberately, through a channel or a WaitGroup, because there is nothing to return to.",
           "The mental model that keeps this straight is that go is cheap and coordination is not. Starting work concurrently costs almost nothing; knowing when it finished, what it produced and how it stops is the actual design, and it is the part the language deliberately leaves to you.",
-      "The scheduler's structure explains both its strengths and the cases where it stops helping. It is a work-stealing design over three entities: a goroutine, a machine thread, and a processor that holds a run queue, and an idle processor steals from a busy one so load spreads without central coordination. Blocking in a system call detaches the thread and hands its processor to another, which is why ordinary blocking IO is fine in Go where it would be a disaster in an event loop. The limit is that the scheduler cannot help with parallelism beyond GOMAXPROCS, so a container given a fraction of a CPU by its quota while the runtime sees every core on the host will create far more parallel work than it can run, and latency suffers.",
+      "The scheduler's structure explains both its strengths and the cases where it stops helping. It is a work-stealing design over three entities: a goroutine, a machine thread, and a processor that holds a run queue, and an idle processor steals from a busy one so load spreads without central coordination. Blocking in a system call detaches the thread and hands its processor to another, which is why ordinary blocking IO is fine in Go where it would be a disaster in an event loop. The limit is that the scheduler cannot help with parallelism beyond GOMAXPROCS, and before Go 1.25 that defaulted to every core on the host, so a container given a fraction of a CPU by its quota created far more parallel work than it could run, and latency suffered. Go 1.25 made the default honour the cgroup CPU limit on Linux and update as it changes, but an explicit GOMAXPROCS setting switches that off, and an older toolchain still has the problem.",
       "Preemption is worth knowing because it changed. Before 1.14 the scheduler could only switch at function calls, so a tight loop with no calls in it could hold a processor indefinitely and stall garbage collection for everybody. Asynchronous preemption now interrupts such loops with a signal, which removed a class of hang that was very hard to diagnose. The remaining discipline is unchanged: every goroutine needs a known exit, and the standard tool for proving that is to take a goroutine profile in production and look for counts that grow monotonically, which is what a leak looks like from the outside.",
     ],
         why: "Cheap concurrency changes what is worth doing concurrently, which is the language's central bet. The cost is that lifecycle is now your problem in every case: a goroutine with no defined ending is a leak that nothing detects and nothing reports.",
         inPractice:
-          "Go's own documentation states the rule plainly, that a goroutine's lifetime should be clear before it is started. The runtime detects the total deadlock where every goroutine is asleep and exits, and it cannot detect the far more common case of one goroutine blocked forever while the rest carry on.",
+          "The Go code review guidance states the rule plainly, that a goroutine's lifetime should be clear before it is started. The runtime detects the total deadlock where every goroutine is asleep and exits, and it cannot detect the far more common case of one goroutine blocked forever while the rest carry on.",
         diagram: {
           caption: "Many goroutines, few threads, and the scheduler in between",
           columns: [
-            [{ id: "g", label: "100,000 goroutines", sub: "2KB stacks, growable", kind: "client" }],
+            [{ id: "g", label: "100,000 goroutines", sub: "from 2KB, growable", kind: "client" }],
             [{ id: "sched", label: "Runtime scheduler", sub: "one queue per processor", kind: "edge" }],
             [{ id: "m", label: "OS threads", sub: "roughly one per core", kind: "service" }],
             [
@@ -2441,7 +2446,7 @@ export const languages: Card[] = [
           ],
           correctIndex: 0,
           explain:
-            "Around two kilobytes each that grows on demand, multiplexed onto a handful of operating system threads. Both halves matter: small stacks make the count possible and user-space scheduling makes switching cheap.",
+            "Starting from around two kilobytes each and growing on demand, multiplexed onto a handful of operating system threads. Both halves matter: small stacks make the count possible and user-space scheduling makes switching cheap.",
         },
         checks: [
           {
@@ -2570,8 +2575,8 @@ export const languages: Card[] = [
         id: "go-interfaces",
         sources: [
           {
-            label: "Go: type parameters proposal",
-            url: "https://go.googlesource.com/proposal/+/refs/heads/master/design/43651-type-parameters.md",
+            label: "Go blog: Go 1.18 is released",
+            url: "https://go.dev/blog/go1.18",
             supports: "That generics were added in Go 1.18 to abstract over types, alongside interfaces which abstract over behaviour.",
           },
         ],

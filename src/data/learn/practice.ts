@@ -334,19 +334,24 @@ export const practice: Card[] = [
             url: "https://web.archive.org/web/20160316031416/http://www.cs.umd.edu/class/spring2003/cmsc838p/Process/waterfall.pdf",
             supports: "That the paper routinely cited as the origin of waterfall presents the pure sequential model as the version that invites failure, and recommends building the system twice.",
           },
+          {
+            label: "Menzies et al., Are delayed issues harder to resolve? (2016)",
+            url: "https://arxiv.org/abs/1609.04886",
+            supports: "That a study of 171 projects found no evidence that issues resolved in a later phase took consistently or substantially more effort than those resolved soon after introduction.",
+          },
         ],
         title: "Waterfall",
         level: "advanced",
         body: [
           "Waterfall runs in sequence: gather requirements, design, build, test, release. Each stage completes before the next begins, sign-off moves the work along, and the customer sees the result at the end. Described that way it sounds naive, and it is worth knowing that the paper usually blamed for it, Royce in 1970, presented the pure sequence as the thing that does not work and recommended iterating.",
-          "It works where the cost of change late is genuinely enormous and the requirements genuinely cannot move: regulated work with a certification step, anything with manufacturing behind it, fixed-scope contracts where the scope is the contract. In those settings front-loading the decisions is not caution, it is the correct response to the shape of the cost curve.",
-          "It fails for software because requirements are discovered by using the thing. People cannot specify what they want from a product that does not exist yet, so the specification is a hypothesis, and waterfall defers testing that hypothesis until the moment change is most expensive. The defects found in the final phase are the ones introduced in the first.",
+          "It works where change late is genuinely costly and the requirements genuinely cannot move: regulated work with a certification step, anything with manufacturing behind it, fixed-scope contracts where the scope is the contract. In those settings front-loading the decisions is not caution, it is the correct response to what a late change costs.",
+          "It fails for software because requirements are discovered by using the thing. People cannot specify what they want from a product that does not exist yet, so the specification is a hypothesis, and waterfall defers testing that hypothesis until the end, when everything has been built on top of it. The defects found in the final phase include the ones introduced in the first, and the misunderstandings built on them.",
           "The other failure is the handover. Each phase produces a document for the next, so context is repeatedly compressed and reconstructed by people who were not in the room. Most of what an implementer needs is the reasoning behind a requirement, and reasoning is exactly what survives a specification document least well.",
-          "The reason to know it properly is that the argument is about the cost-of-change curve rather than about culture. Where change is cheap and information arrives during construction, iterate. Where change is expensive and information arrives before construction, plan. Most software is the first and some genuinely is the second, and knowing which you are in is more useful than a preference.",
+          "The reason to know it properly is that the argument is about the cost of changing late rather than about culture. Where change is cheap and information arrives during construction, iterate. Where change is expensive and information arrives before construction, plan. Most software is the first and some genuinely is the second, and knowing which you are in is more useful than a preference.",
       "The historical detail is worth knowing because it is routinely misattributed. The 1970 paper that gave the model its diagram, by Winston Royce, presented the strictly sequential version as the thing that does not work and spent the rest of the paper arguing for iteration, prototyping and customer involvement. The industry adopted the diagram and discarded the argument. That is a useful caution in its own right: a model becomes doctrine through the part that is easiest to draw, which is the same mechanism that turns any methodology into ceremony.",
-      "The durable idea underneath is the shape of the cost-of-change curve, and it is an empirical claim rather than a philosophical one. Where change is cheap late, deferring decisions until you have evidence dominates, and where change is expensive late, deciding early is correct. Most software has been pushed towards the first case deliberately, by automated tests, continuous deployment, feature flags and reversible migrations, all of which exist to flatten that curve. Read that way, the argument is not waterfall against agile: it is that engineering practices which make change cheap are what license an iterative process, and a team without them is choosing iteration while still paying waterfall's costs.",
+      "The durable idea underneath is how much a change costs late in a project, and that is an empirical question the evidence does not settle: a steep cost curve is widely repeated, but the largest study to test it, across 171 projects, found no consistent late-phase penalty. What survives is feedback latency, since the longer the gap between a decision and evidence about it, the more work is built on the decision before it can be corrected. Where change is cheap late, deferring decisions until you have evidence dominates, and where change is expensive late, deciding early is correct. Most software has been pushed towards the first case deliberately, by automated tests, continuous deployment, feature flags and reversible migrations, all of which exist to make change cheap and shorten that feedback gap. Read that way, the argument is not waterfall against agile: it is that engineering practices which make change cheap are what license an iterative process, and a team without them is choosing iteration while still paying waterfall's costs.",
     ],
-        why: "The cost-of-change curve is the whole argument. If change is cheap and information arrives during building, front-loading every decision is the wrong bet.",
+        why: "The cost of changing late is the whole argument. If change is cheap and information arrives during building, front-loading every decision is the wrong bet.",
         inPractice:
           "Royce's 1970 paper, routinely cited as the origin of waterfall, presents the pure sequence as the version that fails and recommends building it twice. The model spread anyway, which is a useful lesson about how ideas travel.",
         check: {
@@ -371,7 +376,7 @@ export const practice: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Certification, manufacturing and fixed-scope contracts all have that shape. The argument is about the cost-of-change curve, not about team preference or codebase size.",
+              "Certification, manufacturing and fixed-scope contracts all have that shape. The argument is about the cost of changing late, not about team preference or codebase size.",
           },
           {
             prompt: "What is lost in the handover between phases?",
@@ -395,7 +400,7 @@ export const practice: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "A wrong requirement is built upon by the design, the implementation and the tests. Discovering it last means unwinding all of that, which is the cost curve the whole argument is about.",
+              "A wrong requirement is built upon by the design, the implementation and the tests. Discovering it last means unwinding all of that, whatever the exact multiple.",
           },
         ],
       },
@@ -403,25 +408,25 @@ export const practice: Card[] = [
         id: "agile",
         sources: [
           {
-            label: "DORA: capabilities and the four key metrics",
+            label: "DORA: software delivery performance metrics",
             url: "https://dora.dev/guides/dora-metrics-four-keys/",
-            supports: "That measured delivery outcomes correlate with performance far better than the choice between scrum and kanban does.",
+            supports: "That DORA defines software delivery performance by five outcome metrics, including failed deployment recovery time (formerly time to restore), rather than by which process framework a team follows.",
           },
         ],
         title: "Agile, scrum and kanban",
         level: "advanced",
         body: [
-          "Agile is a set of preferences rather than a process: working software over comprehensive documentation, responding to change over following a plan, collaboration over contract negotiation, individuals and interactions over tools. Each is a preference between two goods, which is the part most often dropped when it is quoted.",
+          "Agile is a set of preferences rather than a process: working software over comprehensive documentation, responding to change over following a plan, customer collaboration over contract negotiation, individuals and interactions over processes and tools. Each is a preference between two goods, which is the part most often dropped when it is quoted.",
           "Scrum implements those preferences with structure: fixed sprints, a product owner, a scrum master, a backlog, and ceremonies for planning, review and retrospective. Kanban drops the sprint entirely and limits work in progress instead, pulling the next item when capacity frees. Kanban suits interrupt-driven work such as support or platform; scrum suits planned feature work with a stable team and a plannable period.",
           "Work in progress limits are the most underrated idea in either. Starting five things at once does not make them arrive sooner; it makes all five arrive later and increases the chance that some are abandoned half-finished. Limiting concurrent work reduces cycle time for the same throughput, which is Little's Law applied to a team rather than to a service.",
           "The common failure is adopting the ceremonies without the feedback. Standups with no working software to demonstrate, sprints whose plan cannot change, retrospectives with no action taken: that is waterfall with more meetings, and everyone in the room knows it, which is where the reputational damage to the word comes from.",
           "The retrospective is the meeting that determines whether any of it works, because it is the only one whose output is a change to how the team operates. A retrospective that produces observations and no owned action is a therapy session; one that changes something small every fortnight compounds. Estimation deserves less energy than it gets. Story points are a relative measure whose only legitimate use is forecasting from historical throughput, and the moment they become a productivity metric they are inflated and stop forecasting anything. Counting finished items and measuring cycle time is simpler and harder to game.",
-      "Work in progress limits are the mechanism with the strongest theoretical backing, and it is the same law that governs queues. Little's law says average cycle time equals work in progress divided by throughput, so with throughput fixed by team capacity, the only lever on how long an item takes is how many are in flight at once. Starting more work cannot make it finish sooner and reliably makes everything slower, because context switching reduces throughput while the numerator grows. This is why a board with a column limit outperforms one without, and why the instinct to start something while blocked is usually the wrong move.",
-      "The evidence base is also more specific than the discourse suggests. The research behind the DORA programme consistently identifies four measures, deployment frequency, lead time for change, change failure rate and time to restore, as the ones that correlate with organisational performance, and none of them mentions a ceremony. That is the useful test for any process change: it should move one of those numbers. A team running every ritual with a two-week lead time and a manual release has adopted the vocabulary and none of the mechanism, which is the failure the retrospective is supposed to catch and usually does not, because the retrospective examines the process rather than the delivery data.",
+      "Work in progress limits are the mechanism with the strongest theoretical backing, and it is the same law that governs queues. Little's law says average cycle time equals work in progress divided by throughput, so with throughput fixed by team capacity, the only lever on how long an item takes is how many are in flight at once. Starting more work cannot make it finish sooner and reliably makes everything slower, because context switching reduces throughput while the numerator grows. This is why a board with a column limit tends to outperform one without, particularly when the work is visible and feedback from production reaches the board, and why the instinct to start something while blocked is usually the wrong move.",
+      "The evidence base is also more specific than the discourse suggests. The research behind the DORA programme identifies a small set of delivery measures as associated with organisational performance: deployment frequency, change lead time, change fail rate, failed deployment recovery time (originally called time to restore, in a model that had four metrics) and, in the current five-metric model, deployment rework rate. None of them mentions a ceremony. That is the useful test for any process change: it should move one of those numbers. A team running every ritual with a two-week lead time and a manual release has adopted the vocabulary and none of the mechanism, which is the failure the retrospective is supposed to catch and usually does not, because the retrospective examines the process rather than the delivery data.",
     ],
         why: "Both fail the same way: adopting the ceremonies without the feedback. Standups and sprints with no working software to show and no willingness to change the plan is waterfall with extra meetings.",
         inPractice:
-          "The DORA research programme measures four outcomes, deployment frequency, lead time, change failure rate and time to restore, and finds they correlate with performance far better than any process choice does. It is the closest thing to evidence in this area.",
+          "The DORA research programme measures delivery outcomes, deployment frequency, change lead time, change fail rate, failed deployment recovery time and deployment rework rate, and associates them with organisational performance. It does not compare scrum with kanban, so it works as a test for any process change rather than as a verdict on one framework.",
         check: {
           prompt: "Which fits a support team with unpredictable incoming work?",
           options: ["Scrum with two-week sprints", "Kanban with WIP limits", "Waterfall", "Scrum with one-week sprints"],
@@ -494,22 +499,27 @@ export const practice: Card[] = [
           {
             label: "Google, Modern code review: a case study (ICSE-SEIP 2018)",
             url: "https://research.google/pubs/modern-code-review-a-case-study-at-google/",
-            supports: "That changes at Google are small by policy and reviewed quickly, and that review latency and change size are the levers on review quality.",
+            supports: "That changes at Google are small and reviewed quickly in practice, and that the motivations for review include education and maintainability as well as finding defects.",
+          },
+          {
+            label: "Google, Small CLs",
+            url: "https://google.github.io/eng-practices/review/developer/small-cls.html",
+            supports: "That Google's engineering practices guide asks authors for small changes because they are reviewed faster and more thoroughly.",
           },
         ],
         title: "Code review",
         level: "intermediate",
         body: [
           "Review catches defects, and if that were the whole benefit it would not be worth what it costs. The larger effects are that context spreads across a team, that a second person can now maintain the thing, and that the codebase stays coherent enough for the next change to be small. A team where every file has exactly one person who understands it has a staffing problem disguised as a productivity advantage.",
-          "Pull request size is the single biggest lever on whether any of that happens. Small changes get read; large ones get approved, because nobody can hold two thousand lines in their head and the honest options are to spend a day on it or to trust the author. Everybody chooses trust. That is not laziness, it is capacity, which is why the fix is upstream: splitting work into reviewable pieces is a design skill, and a change that cannot be split usually has a boundary problem worth finding before it is written.",
+          "Pull request size is among the biggest levers on whether any of that happens. Small changes get read; large ones get approved, because nobody can hold two thousand lines in their head and the honest options are to spend a day on it or to trust the author. Everybody chooses trust. That is not laziness, it is capacity, which is why the fix is upstream: splitting work into reviewable pieces is a design skill, and a change that cannot be split usually has a boundary problem worth finding before it is written.",
           "Latency matters as much as depth and gets far less attention. A review that arrives in an hour costs the author nothing; one that arrives the next day costs them a context switch to return to work they had finished thinking about, and it costs the change a day of drift against the branch it will merge into. A team that reviews within a few hours and comments less thoroughly generally ships better code than one that reviews perfectly on a two-day delay.",
           "Separate blocking concerns from suggestions, explicitly, in the comment itself. Reviewers and authors routinely disagree about whether a comment must be addressed, and the disagreement is invisible: the reviewer thought they were musing, the author thought they were blocked, and a day goes past. Saying which comments are required and which are taste removes an entire category of friction, and a convention as crude as a one-word prefix does it.",
           "The most useful comment names the case that breaks rather than the preference that was violated. This is null when the user has never logged in can be acted on immediately and cannot be argued with. I would extract this starts a conversation about style with no way to settle it, and settles by seniority rather than by reasoning, which is corrosive in a way that is hard to attribute afterwards. Where a preference genuinely matters, it belongs in a linter or a formatter, enforced by a machine that nobody resents.",
           "Two things are worth taking out of review entirely. Formatting, which a formatter should decide so that no human ever spends attention on it. And architectural direction, which is much cheaper to discuss before the code exists than in a comment thread on a finished implementation. A review is the wrong venue for a design argument, and the tell that it is happening is a pull request with forty comments and no defect among them.",
         ],
-        why: "PR size is the single biggest lever on review quality. Splitting work into reviewable pieces is a design skill, and the reason large PRs get rubber-stamped is capacity, not laziness.",
+        why: "PR size is among the biggest levers on review quality. Splitting work into reviewable pieces is a design skill, and the reason large PRs get rubber-stamped is capacity, not laziness.",
         inPractice:
-          "Google's readability process and its published research on review both land in the same place: smaller changes get faster and better review, and review latency matters as much as review depth, because a change waiting a day costs the author a context switch to return to it.",
+          "Google's engineering practices guide asks for small changes and prompt review, and its published study of review at Google describes changes that are small and reviewed quickly in practice. The study does not show that size or latency drives review quality, so the case for both rests on the reasoning here: a large change gets approved rather than read, and a change waiting a day costs the author a context switch to return to it. Google's readability certification is a separate matter, a per-language check on style and idiom, and says nothing about change size.",
         check: {
           prompt: "Why do large pull requests get weaker review?",
           options: [
@@ -519,7 +529,7 @@ export const practice: Card[] = [
             "Reviewers comment on style because substance takes too long to evaluate",
           ],
           correctIndex: 0,
-          explain: "Review quality falls off sharply with size. Small, focused changes are the only reliable way to get genuine scrutiny.",
+          explain: "Attention per line falls as a change grows. Small, focused changes are the most dependable way to get genuine scrutiny.",
         },
         checks: [
           {
@@ -574,7 +584,7 @@ export const practice: Card[] = [
         ],
         why: "Blame produces hidden incidents. If reporting a mistake is punished, people stop reporting, and you lose the information that prevents recurrence.",
         inPractice:
-          "Google's SRE book made the blameless postmortem standard practice, and the argument it makes is not moral but informational: punishing reports produces fewer reports, and fewer reports means less of the data that prevents the next incident.",
+          "Google's SRE book helped popularise the blameless postmortem in software, though the idea predates it in safety-critical fields such as aviation and healthcare, and the argument it makes is not moral but informational: punishing reports produces fewer reports, and fewer reports means less of the data that prevents the next incident.",
         diagram: {
           caption: "Mitigate first, and split the roles that compete for attention",
           columns: [
@@ -832,6 +842,13 @@ export const practice: Card[] = [
       },
       {
         id: "tech-debt",
+        sources: [
+          {
+            label: "Martin Fowler, Technical Debt Quadrant",
+            url: "https://martinfowler.com/bliki/TechnicalDebtQuadrant.html",
+            supports: "That the split of debt into deliberate and inadvertent, and into reckless and prudent, is Fowler's later refinement of Cunningham's metaphor.",
+          },
+        ],
         title: "Technical debt as a decision",
         level: "intermediate",
         body: [
@@ -843,7 +860,7 @@ export const practice: Card[] = [
         ],
         why: "The distinction matters because only deliberate debt can be argued for. 'We chose this and here is the repayment plan' is a decision; 'the code is messy' is a complaint.",
         inPractice:
-          "Ward Cunningham coined the metaphor to describe a deliberate trade with an intended repayment, not a synonym for bad code. The original meaning is the useful one, because only a deliberate trade can be argued for in a planning conversation.",
+          "Ward Cunningham coined the metaphor in 1992 for shipping code that reflects your current understanding and paying it down by refactoring as you learn, not as a synonym for bad code. The deliberate and accidental split used here is Martin Fowler's later refinement, and it is the useful one for planning, because only a deliberate trade can be argued for in a planning conversation.",
         check: {
           prompt: "What makes technical debt deliberate rather than accidental?",
           options: [
@@ -938,7 +955,7 @@ export const practice: Card[] = [
         title: "What code review is actually for",
         level: "intermediate",
         body: [
-          "Review is widely treated as defect detection, and it is mediocre at that. Tests and types find bugs more reliably and far more cheaply, and a reviewer reading a diff has nothing like the context needed to find a race condition.",
+          "Review is widely treated as defect detection, but a reviewer reading a diff has little of the context needed to find a race condition, and tests and types find many bugs earlier and more cheaply. Whatever defects review does catch, that is rarely where it earns its cost.",
           "The standard worth adopting is whether the change improves the overall health of the codebase, not whether it is the best possible version of itself. That single reframing resolves most review disputes, because it replaces an unbounded question, could this be better, with a bounded one, is this better than what is there now.",
           "What review is genuinely good at is spreading knowledge, catching decisions rather than defects, and keeping a codebase coherent. A reviewer notices that this duplicates something that already exists, that this introduces a dependency the team agreed to avoid, that the error here will be invisible in production. None of those are bugs; all of them are expensive later.",
           "Which is why the failure modes are style arguments and unbounded perfectionism. Style belongs to a formatter, so nobody has to discuss it. Perfectionism blocks improvements because a better improvement is imaginable, and the cost of a change sitting in review for three days is real and is paid by someone.",

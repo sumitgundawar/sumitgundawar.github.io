@@ -106,11 +106,11 @@ export function useAnalyticsPageview(): void {
   useEffect(() => {
     if (typeof window.gtag !== "function") return;
     window.gtag("event", "page_view", {
-      page_path: location.pathname + location.search,
-      page_location: window.location.href,
+      page_path: location.pathname,
+      page_location: window.location.origin + location.pathname,
       page_title: document.title,
     });
-  }, [location.pathname, location.search]);
+  }, [location.pathname]);
 }
 
 const TARGET_KEYS = ["title", "channel", "topic", "view", "context", "action", "target", "label", "show"];
@@ -134,19 +134,30 @@ export function useNow(interval = 1000): number {
 
 export function usePageDwell(path: string, topicId?: string): void {
   useEffect(() => {
-    const started = Date.now();
+    let visibleSince = document.visibilityState === "visible" ? Date.now() : 0;
+    let accumulated = 0;
     let sent = false;
+
+    const settle = () => {
+      if (visibleSince) accumulated += Date.now() - visibleSince;
+      visibleSince = 0;
+    };
     const send = () => {
       if (sent) return;
       sent = true;
-      trackView(path, topicId, Date.now() - started);
+      settle();
+      trackView(path, topicId, accumulated);
     };
-    const onHide = () => {
-      if (document.visibilityState === "hidden") send();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") settle();
+      else if (!visibleSince) visibleSince = Date.now();
     };
-    document.addEventListener("visibilitychange", onHide);
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", send);
     return () => {
-      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", send);
       send();
     };
   }, [path, topicId]);

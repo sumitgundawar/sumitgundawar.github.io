@@ -15,7 +15,7 @@ export const foundations: Card[] = [
           "Typing a URL sets off DNS resolution, a TCP handshake, a TLS handshake, and then the HTTP request itself. Naming those four steps separately is most of the skill, because each one costs a round trip and round trips are what you actually pay for.",
           "The prices are known. DNS is one round trip if nothing is cached, and often several as the resolver walks the chain. TCP's three-way handshake is one. TLS 1.3 is one, TLS 1.2 is two, and TLS 1.3 with session resumption can be zero for a returning client. Then the request itself. A user 200ms away pays that 200ms on each of them: four round trips is 800ms of blank screen before a single byte of content moves.",
           "Bandwidth does not help with any of this. The pipe is not full during a handshake, it is idle and waiting, which is why upgrading a connection from 50 to 500 megabits changes page load far less than people expect and why moving the server closer changes it far more. Above a few megabits, latency decides perceived speed and bandwidth decides how long large files take.",
-          "It gets worse in sequence. Anything that has to happen in order pays the price again: a redirect from the apex to www is one extra round trip plus, if it crosses to a different host, another DNS lookup and another handshake. A page that fetches a script that then fetches configuration that then fetches data is three sequential trips before anything renders, and the browser cannot start any of them early because it does not know they exist.",
+          "It gets worse in sequence. Anything that has to happen in order pays the price again: a redirect from the apex to www is one extra round trip plus a DNS lookup and a handshake for the new host name, unless the browser can reuse an existing connection for it. A page that fetches a script that then fetches configuration that then fetches data is three sequential trips before anything renders, and the browser cannot start any of them early because it does not know they exist.",
           "Then the connection is reused, which is the part that makes the arithmetic bearable. Keep-alive means subsequent requests on the same connection skip DNS, TCP and TLS entirely, so the first request is expensive and the tenth is nearly free. That is why third-party scripts on other hosts are disproportionately costly, and why domain sharding, once a performance technique, is now the opposite.",
           "The practical conclusion is short. Remove a round trip, move the server closer, or make the trips happen in parallel rather than in sequence. Everything else in web performance is a variation on one of those three.",
       "The modern protocol stack exists to attack exactly these round trips, and knowing which one each saves is the useful part. TLS 1.3 cut the handshake from two round trips to one, and its resumption path can send application data in the first flight at the cost of replay exposure, which is why it is safe for a GET and not for a purchase. HTTP/2 removed the need for six connections per origin by multiplexing streams over one, but left head-of-line blocking at the TCP layer, so a single lost packet stalls every stream. QUIC moves the loss recovery per stream and folds the transport and TLS handshakes together, which is how a connection to a server you have spoken to before can carry data in its very first packet.",
@@ -61,7 +61,7 @@ export const foundations: Card[] = [
           {
             prompt: "Why does a redirect from example.com to www.example.com cost more than it looks?",
             options: [
-              "The browser discards the connection and repeats DNS, TCP and TLS",
+              "The browser opens a new connection, repeating DNS, TCP and TLS",
               "Redirects are never cached, so the cost is paid on every page view",
               "Search engines penalise the second request, which delays rendering",
               "The redirect response cannot be compressed, so it transfers slowly",
@@ -143,7 +143,7 @@ export const foundations: Card[] = [
           "QUIC is the interesting middle. It runs on UDP and rebuilds reliability, ordering and congestion control in user space, per stream rather than per connection, so a lost packet stalls only the stream it belonged to. It also folds the transport and TLS handshakes together, so a connection is established in one round trip and a resumed one in zero. That is TCP's guarantees without TCP's blocking, at the cost of being much newer and living in user space where it can be updated.",
           "The rule of thumb is unchanged: take the guarantee unless stale data is worthless. If you find yourself adding sequence numbers, acknowledgements and retransmission on top of UDP, you are reimplementing TCP, and the version you write will be worse than the one in the kernel.",
       "Congestion control deserves more than a mention, because which algorithm is in use changes throughput on a real path substantially. The classical family, from Reno to CUBIC, treats packet loss as the congestion signal, which works on paths where buffers are small and misreads paths where they are not. Deep buffers in intermediate equipment let a loss-based sender keep filling them long after the path is saturated, adding latency without adding throughput, which is bufferbloat. BBR takes a different signal, modelling the bottleneck bandwidth and minimum round-trip time directly and pacing to that estimate, which usually means much lower queueing delay on the same link.",
-      "The practical shape of the decision is therefore about what a late packet is worth. Live voice and video want the newest frame and would rather drop an old one than wait, so they take UDP and accept loss, which is what QUIC's per-stream recovery formalises. Bulk transfer wants every byte and does not care about ordering latency, so TCP is correct. The failure case worth recognising is the system that chose UDP for speed and then added acknowledgements, sequence numbers and retransmission on top, arriving at a worse TCP with none of the kernel's tuning and none of its congestion fairness.",
+      "The practical shape of the decision is therefore about what a late packet is worth. Live voice and video want the newest frame and would rather drop an old one than wait, so they take UDP and accept loss, which QUIC's unreliable datagram extension also offers. Bulk transfer wants every byte and does not care about ordering latency, so TCP is correct. The failure case worth recognising is the system that chose UDP for speed and then added acknowledgements, sequence numbers and retransmission on top, arriving at a worse TCP with none of the kernel's tuning and none of its congestion fairness.",
     ],
         why: "Choosing UDP is choosing to write your own reliability for the parts that need it. Worth it when stale data is useless; a mistake when you end up reimplementing TCP badly.",
         check: {
@@ -224,7 +224,7 @@ export const foundations: Card[] = [
           {
             label: "Chrome Platform Status: HTTP/2 and gQUIC server push removal",
             url: "https://chromestatus.com/feature/6302414934114304",
-            supports: "That Chrome removed support for HTTP/2 server push, which is the evidence that a feature nobody could use correctly was not a feature.",
+            supports: "That Chrome removed support for HTTP/2 server push, citing negligible usage, complexity and no measured performance benefit.",
           },
           {
             label: "RFC 9114: HTTP/3",
@@ -237,8 +237,8 @@ export const foundations: Card[] = [
         body: [
           "HTTP/1.1 carries one request at a time per connection. Pipelining is in the specification and is effectively unused, because a slow response blocks the ones behind it and proxies handled it badly, so browsers instead open around six connections per host and developers bundled files to fit more work through them.",
           "That constraint produced an entire generation of workarounds: sprite sheets combining twenty icons into one image, inlined CSS, concatenated JavaScript, and domain sharding, which spread assets across asset1, asset2 and asset3 to get eighteen connections instead of six. Every one of them was a workaround for a protocol limit, and every one of them costs something: a sprite sheet invalidates entirely when one icon changes, and sharding multiplies DNS lookups and handshakes.",
-          "HTTP/2 multiplexes many streams over one connection, which removes the reason for all of it. It also compresses headers with HPACK, which matters more than it sounds when a request carries a kilobyte of cookies and the body is a hundred bytes, and it supports server push, which was so hard to use correctly that Chrome removed support for it.",
-          "What HTTP/2 does not fix is that it still runs on TCP. TCP delivers one ordered byte stream, so a single lost packet stalls every stream sharing that connection, which is worse than HTTP/1.1's six independent connections on a lossy network. On a good connection HTTP/2 wins comfortably; on a bad mobile link the comparison is closer than the version numbers suggest.",
+          "HTTP/2 multiplexes many streams over one connection, which removes the reason for all of it. It also compresses headers with HPACK, which matters more than it sounds when a request carries a kilobyte of cookies and the body is a hundred bytes, and it supports server push, which almost nobody used and which measured no better than preload, so Chrome removed support for it.",
+          "What HTTP/2 does not fix is that it still runs on TCP. TCP delivers one ordered byte stream, so a single lost packet stalls every stream sharing that connection, which can be worse than HTTP/1.1's six independent connections on a badly lossy network. On a good connection HTTP/2 wins comfortably; on a bad mobile link the comparison is closer than the version numbers suggest.",
           "HTTP/3 moves to QUIC over UDP, where each stream is ordered independently, so loss affects one stream instead of all of them. It also merges the transport and TLS handshakes into one round trip, and connections are identified by a connection id rather than by the four-tuple of addresses and ports, so a phone moving from wifi to mobile data keeps its connection instead of starting again.",
           "The practical advice is to stop carrying the workarounds forward. Bundling still helps a little, because compression works better across concatenated files and there is per-request overhead even when multiplexed, but the aggressive version hurts caching: one changed line invalidates a megabyte. Domain sharding is now actively harmful, since it defeats connection reuse and adds handshakes that HTTP/2 was designed to avoid.",
         ],
@@ -293,12 +293,12 @@ export const foundations: Card[] = [
           },
         ],
         inPractice:
-          "Chrome removed support for HTTP/2 server push, which is the clearest evidence that a protocol feature nobody can use correctly is not a feature. HTTP/3 is now carried by every major browser and CDN, and the connection id is why it noticeably improves mobile browsing rather than benchmarks.",
+          "Chrome removed support for HTTP/2 server push because almost no sites used it and its own measurements showed no gain, which is the clearest evidence that a protocol feature can be specified and still not earn its keep. HTTP/3 is now carried by every major browser and most large CDNs, and the connection id lets a phone keep a connection across a network change where the client and server support migration.",
       },
       {
         id: "dns",
         inPractice:
-          "The rule that TTL is a request rather than an instruction is why large systems point their public names at something stable, a load balancer or an anycast address, and move traffic behind it. Cloudflare and Google Public DNS both answer from hundreds of anycast locations for the same reason: a location can be withdrawn without any record changing, so failover does not wait on anybody's cache.",
+          "The rule that TTL is a request rather than an instruction is why large systems point their public names at something stable, a load balancer or an anycast address, and move traffic behind it. Cloudflare and Google Public DNS both answer from many anycast locations for the same reason: a location can be withdrawn without any record changing, so failover does not wait on anybody's cache.",
         diagram: {
           caption: "Nothing propagates: caches expire, and they expire when they choose",
           columns: [
@@ -306,7 +306,7 @@ export const foundations: Card[] = [
             [{ id: "browser", label: "Browser cache", sub: "own lifetime", kind: "edge" },
              { id: "os", label: "OS cache", sub: "own lifetime", kind: "edge" },
              { id: "resolver", label: "ISP resolver", sub: "may clamp your TTL", kind: "edge" }],
-            [{ id: "auth", label: "Authoritative", sub: "updated instantly", kind: "data" }],
+            [{ id: "auth", label: "Authoritative", sub: "updated in seconds", kind: "data" }],
             [{ id: "stable", label: "Stable address", sub: "load balancer or anycast", kind: "service" },
              { id: "cutover", label: "DNS cutover", sub: "completes when caches do", kind: "service", alternative: true }],
           ],
@@ -324,7 +324,7 @@ export const foundations: Card[] = [
         body: [
           "DNS turns a name into an address, and the answer is cached at every layer between you and the client: the browser, the operating system, the corporate resolver, the ISP's resolver. Each holds it for as long as the TTL you published, which makes TTL the single most consequential number in a migration plan. Low TTL means fast changes and more lookups; high TTL means the reverse.",
           "The catch is that your TTL is a request, not an instruction. Some resolvers clamp it to a minimum of their own, some ignore it, and some clients cache for the life of the process regardless. A migration planned around 60 seconds can still be sending traffic to the old address hours later, from a client nobody can identify, which is why the old address has to keep working rather than being decommissioned on schedule.",
-          "The folk explanation, that changes take hours to propagate down from the root servers, is wrong and worth unlearning. Nothing propagates: authoritative servers are updated immediately, and the delay is entirely caches holding the previous answer until it expires. That distinction matters because it tells you what to do, which is to lower the TTL well in advance rather than to wait and hope.",
+          "The folk explanation, that changes take hours to propagate down from the root servers, is wrong and worth unlearning. Nothing propagates: authoritative servers pick up the change within seconds or minutes, and the delay is almost entirely caches holding the previous answer until it expires. That distinction matters because it tells you what to do, which is to lower the TTL well in advance rather than to wait and hope.",
           "The practical technique follows. Days before a cutover, drop the TTL to 60 seconds and let the old, long TTL expire everywhere. Make the change. Keep the old address serving, ideally proxying to the new one, until traffic to it has stopped for longer than any plausible cache. Then raise the TTL again, because a permanently low TTL costs a lookup on every cold client and makes your resolver a hard dependency of every page load.",
           "Better still, do not fail over in DNS at all. Point the name at something stable, a load balancer or an anycast address, and move traffic behind it. Then a failover takes effect in seconds for everyone, rather than in an interval decided by other people's caches. This is why every large system's public name resolves to an address that has not changed in years. One more property worth knowing: negative answers are cached too. If a name does not exist when someone looks it up, that absence is cached according to the SOA record's minimum, so creating a record after a client has already asked for it can leave that client failing for the duration. Create the record before you tell anyone to try it.",
         ],
@@ -334,7 +334,7 @@ export const foundations: Card[] = [
           options: [
             "The change propagates down from the root servers, which takes hours",
             "Negative caching of the old record persists independently of its TTL",
-            "Clients that already opened a connection keep using it until it closes",
+            "The registrar queues the change for hours before it reaches the zone",
             "TTL is advisory, some resolvers and clients cache for longer than you ask",
           ],
           correctIndex: 3,
@@ -364,7 +364,7 @@ export const foundations: Card[] = [
             ],
             correctIndex: 1,
             explain:
-              "Negative answers are cached according to the zone's SOA minimum. Creating the record before anyone is told to use it avoids a class of failure that looks like the record was never created.",
+              "Negative answers are cached for the lesser of the SOA record's TTL and its minimum field. Creating the record before anyone is told to use it avoids a class of failure that looks like the record was never created.",
           },
           {
             prompt: "Why raise the TTL again after a migration is complete?",
@@ -393,7 +393,7 @@ export const foundations: Card[] = [
           "The failure mode to respect is that an edge cache is very good at holding whatever you told it to hold. A wrong header applied by path rather than by response can pin the wrong content under the right URL for as long as you specified, and no purge reaches copies already held in browsers. Immutable caching is a promise about the URL, and it should only be made where the URL identifies the bytes.",
         ],
         why: "A CDN is usually the highest-leverage performance change available, because it attacks latency instead of throughput. Adding servers makes a busy system faster; moving content closer makes a distant system faster.",
-        inPractice: "Cloudflare and Fastly serve most of their traffic from cache; origin servers see a small fraction of total requests.",
+        inPractice: "A well-configured CDN serves the large majority of requests from cache, so the origin sees only the misses.",
         check: {
           prompt: "Your API is fast under load tests but slow for real users abroad. What helps most?",
           options: [
@@ -480,11 +480,11 @@ export const foundations: Card[] = [
         body: [
           "Big-O describes how cost grows as input grows, and it deliberately ignores constants because for large inputs the shape of the curve dominates everything else. That is its strength and the source of most of its misuse: it answers which algorithm wins as n grows and says nothing about which is faster at the n you have. It is actively misleading for small inputs. An n log n algorithm with a heavy constant loses to a quadratic one on a list of twenty items, which is why real sort implementations switch to insertion sort below a threshold of a few dozen elements. The asymptotic class is a statement about the limit, and production code spends most of its life nowhere near it.",
           "Say which n you mean, because it is where most vague answers hide. Linear in the number of users, linear in the number of requests, and linear in the number of rows returned are three different claims with three different consequences, and an algorithm that is constant per request and linear per user is a completely different system from one that is the reverse.",
-          "The numbers worth carrying are these. At a million items, log n is about twenty operations, n log n is about twenty million, and n squared is a trillion. That is the difference between instant, a second, and a fortnight, and it is why a nested loop over two large collections is the first thing to look for when something is unexpectedly slow.",
+          "The numbers worth carrying are these. At a million items, log n is about twenty operations, n log n is about twenty million, and n squared is a trillion. At a billion simple operations a second that is the difference between instant, a fiftieth of a second, and about seventeen minutes, and at a hundred million a second the last of those is nearly three hours, which is why a nested loop over two large collections is the first thing to look for when something is unexpectedly slow.",
           "Averages, worst cases and amortised costs are separate claims and are worth distinguishing. A hash map is constant on average and linear in its degenerate case. A dynamic array append is amortised constant and occasionally linear when it grows. Quicksort is n log n typically and quadratic on an unlucky pivot. Whether the worst case matters depends on whether an attacker or an unlucky input can reach it.",
           "Finally, complexity is about operations rather than about time, and the two diverge when the operations differ in price. Twenty sequential disk reads beat a thousand in-memory comparisons, and one network call beats both by a mile in the other direction. Cache locality is why a linear scan of an array frequently outperforms a linked list traversal with the same asymptotic class, and why the array is the better default.",
       "Amortised is a different claim from average and the two get conflated constantly. An average case is an average over inputs, so quicksort's n log n assumes your data is not adversarial and says nothing about any particular run. An amortised bound is a worst case over a sequence: a dynamic array's doubling guarantees that any run of appends costs constant time each, no matter what the inputs are. That distinction decides whether the bound survives an attacker, and it is why real-time systems reject amortised bounds outright. A median of 1ms with a 200ms rebuild is excellent throughput and a missed deadline, and a garbage collector is the same argument at a larger scale.",
-      "The deeper problem is that the model itself assumes every memory access costs the same, which stopped being true decades ago. A cache hit is a nanosecond, main memory is around a hundred, and a disk seek is a hundred thousand more, so the constant Big-O discards varies by five orders of magnitude depending on access pattern. External memory analysis counts block transfers rather than operations for exactly this reason, and it is why a B-tree beats a balanced binary tree on disk despite both being logarithmic: the B-tree's fan-out means fewer blocks touched, and blocks are the unit that costs money.",
+      "The deeper problem is that the model itself assumes every memory access costs the same, which stopped being true decades ago. A cache hit is a nanosecond, main memory is around a hundred, and a disk seek is a hundred thousand more, so the constant Big-O discards varies by up to seven orders of magnitude depending on access pattern. External memory analysis counts block transfers rather than operations for exactly this reason, and it is why a B-tree beats a balanced binary tree on disk despite both being logarithmic: the B-tree's fan-out means fewer blocks touched, and blocks are the unit that costs money.",
     ],
         why: "Quoting complexity without naming n is the most common way to sound rigorous and say nothing. Naming it is what turns the answer into engineering.",
         check: {
@@ -510,7 +510,7 @@ export const foundations: Card[] = [
             ],
             correctIndex: 0,
             explain:
-              "Twenty million is a second of work; a trillion is a fortnight. That gap is why nested loops over large collections are the first thing to look for when something is unexpectedly slow.",
+              "At a billion simple operations a second, twenty million is a fiftieth of a second of work and a trillion is about seventeen minutes, or nearly three hours at a hundred million. That gap is why nested loops over large collections are the first thing to look for when something is unexpectedly slow.",
           },
           {
             prompt: "Why does a linear scan of an array often beat a linked list of the same length?",
@@ -541,7 +541,7 @@ export const foundations: Card[] = [
       {
         id: "hash-maps",
         inPractice:
-          "The collision denial of service was a real, widely exploited class, demonstrated across most major language runtimes in 2011, and the response was the same everywhere: seed the hash per process so an attacker cannot precompute a colliding key set. Java went a different way as well, converting a bucket to a balanced tree once enough entries collide, so the degenerate case is logarithmic rather than linear.",
+          "The collision denial of service was a real, widely exploited class, demonstrated across most major language runtimes in 2011, and the response in most runtimes was to seed the hash per process so an attacker cannot precompute a colliding key set. Java went a different way instead, converting a bucket to a balanced tree once enough entries collide, so the degenerate case is logarithmic rather than linear.",
         diagram: {
           caption: "The hash chooses the bucket, and everything follows from that",
           columns: [
@@ -564,7 +564,7 @@ export const foundations: Card[] = [
         level: "advanced",
         body: [
           "A hash map turns a key into a bucket index and looks there, which is why it is constant time on average regardless of size. Collisions are handled either by chaining, where a bucket holds a small list, or by open addressing, where a colliding entry moves to the next free slot. Chaining is simpler and tolerates a fuller table; open addressing is faster in practice because it stays within a cache line more often.",
-          "The average case assumes keys spread evenly, and that assumption is an attack surface. Choose keys that all hash to one bucket and every lookup becomes a scan of a list, turning constant time into linear time on every operation. That was a real, widely exploited denial-of-service class, and the fix now standard in every major language is a hash seed randomised per process, so an attacker cannot compute the collisions in advance.",
+          "The average case assumes keys spread evenly, and that assumption is an attack surface. Choose keys that all hash to one bucket and every lookup becomes a scan of a list, turning constant time into linear time on every operation. That was a real, widely exploited denial-of-service class, and the fix in most runtimes is a hash seed randomised per process, so an attacker cannot compute the collisions in advance, while Java instead caps the damage by turning a crowded bucket into a tree.",
           "Load factor is the parameter that decides performance, and it is the ratio of entries to buckets. Past roughly 70 to 75 per cent, collisions rise sharply, so the map grows by allocating a larger table and rehashing every entry into it. That resize is a linear pause, which is fine for throughput and shows up in tail latency, and it is why pre-sizing a map you know the size of is a genuine optimisation.",
           "Ordering is the property people accidentally depend on. A hash map has none by definition, and any apparent order is an implementation detail that will change. Python's dictionaries preserve insertion order as a guarantee since 3.7; most other languages do not, and code that iterates a map and expects stability across runs or versions is code waiting to break.",
           "Keys must be hashable and stable, which in practice means immutable. Mutating an object after using it as a key changes its hash and strands the entry: it is still in the table, in the bucket it originally hashed to, and no lookup will ever find it again. Languages that allow mutable keys make this easy to do by accident, and the resulting bug looks like data loss.",
@@ -611,7 +611,7 @@ export const foundations: Card[] = [
           {
             prompt: "Which is safe to rely on for a standard hash map?",
             options: [
-              "That iteration order matches insertion order across runs",
+              "That iteration order matches insertion order in every language",
               "That iteration order is stable between two versions of the runtime",
               "That lookups are constant on average and linear in the worst case",
               "That two equal objects always land in the same bucket regardless of seed",
@@ -743,7 +743,7 @@ export const foundations: Card[] = [
           "That asymmetry is the whole point. Put one in front of an expensive lookup and everything definitely absent skips the lookup entirely, for a few bits per item rather than the cost of storing the keys. Around ten bits per item gives roughly a one per cent false positive rate, which means a filter for a hundred million keys fits in about 120 megabytes while the keys themselves would be many gigabytes.",
           "The parameters trade against each other in a known way: more bits per item lowers the false positive rate, and the number of hash functions has an optimum for a given ratio. What you cannot do is delete. Clearing bits would break other items that share them, which is why a standard Bloom filter is add-only and why counting variants exist for the cases that need removal.",
           "It appears constantly once you recognise it. Storage engines keep one per data file so a read can skip files that cannot contain the key. Caches use one to answer the penetration problem, where requests for keys that exist nowhere would otherwise reach the database every time. Browsers and mail systems have used them for candidate checks against large blocklists.",
-          "The relatives are worth knowing by name. A cuckoo filter supports deletion and is often smaller at low error rates. HyperLogLog answers a different question, how many distinct items are there, in kilobytes rather than gigabytes with a couple of per cent error, which is why every analytics product uses it to count unique visitors. Both belong to the same family: give up exactness, buy an enormous reduction in space.",
+          "The relatives are worth knowing by name. A cuckoo filter supports deletion and is often smaller at low error rates. HyperLogLog answers a different question, how many distinct items are there, in kilobytes rather than gigabytes with a couple of per cent error, which is why many analytics systems use it to count unique visitors. Both belong to the same family: give up exactness, buy an enormous reduction in space.",
         ],
         why: "Useful precisely where a definite no is valuable and a maybe is cheap to verify. Storage engines use them to avoid reading files that cannot contain a key.",
         inPractice: "Cassandra and most LSM-tree storage engines keep a Bloom filter per data file to avoid pointless disk reads.",
@@ -845,11 +845,11 @@ export const foundations: Card[] = [
         body: [
           "Atomicity: all of a transaction happens, or none of it. Consistency: it moves the database between valid states, meaning the constraints you declared still hold afterwards. Isolation: concurrent transactions do not see each other's partial work. Durability: once committed, it survives a crash.",
           "Three of those four are largely settled and you can rely on them without thinking. Isolation is where the detail lives, where the defaults differ between databases, and where the surprises are.",
-          "Most databases default to read committed rather than serialisable, because full isolation is expensive: the database must behave as though transactions ran one after another, and enforcing that costs either locks that others wait on or aborts that the application must retry. The default is a performance decision made on your behalf, and it is usually right and occasionally the cause of a bug nobody can reproduce.",
+          "Many databases default to something weaker than serialisable, read committed in Postgres, Oracle and SQL Server and repeatable read in MySQL's InnoDB, because full isolation is expensive: the database must behave as though transactions ran one after another, and enforcing that costs either locks that others wait on or aborts that the application must retry. The default is a performance decision made on your behalf, and it is usually right and occasionally the cause of a bug nobody can reproduce.",
           "What read committed permits is worth stating concretely. Two transactions read a balance of 100 into application memory, each subtracts 60, each writes 40, and the second write silently overwrites the first. Nothing errors. The same operation expressed as a single update statement is safe, because the row lock serialises it, so the bug lives entirely in the gap between reading and writing rather than in the database.",
-          "Durability also has a dial that people rarely look at. A commit is durable once the write-ahead log is flushed to disk, and most databases let you relax that: Postgres has synchronous_commit, MySQL has its flush setting, and turning either down makes writes markedly faster while putting the last fraction of a second at risk in a hard crash. That is a legitimate choice for analytics ingestion and a poor one for orders. The useful habit is to state the level you are running at and the anomalies it permits, rather than saying you use a relational database and therefore have ACID. The letters are a promise about a configuration, and the configuration has a default that nobody chose.",
+          "Durability also has a dial that people rarely look at. A commit is durable once the write-ahead log is flushed to disk, and most databases let you relax that: Postgres has synchronous_commit, MySQL has its flush setting, and turning either down makes writes markedly faster while putting the last second or so of commits at risk in a hard crash. That is a legitimate choice for analytics ingestion and a poor one for orders. The useful habit is to state the level you are running at and the anomalies it permits, rather than saying you use a relational database and therefore have ACID. The letters are a promise about a configuration, and the configuration has a default that nobody chose.",
       "The C is the letter that causes the most confusion, because it does not mean what the other three mean. Atomicity, isolation and durability are properties the database provides. Consistency in the ACID sense only says that declared constraints still hold, so it is the application's job: if your business rule is not expressed as a constraint the database can check, no isolation level will enforce it. It is also a completely different property from the C in CAP, which means linearizability, and conflating the two is one of the most common errors in a design discussion.",
-      "Atomicity and durability both come out of one mechanism, the write-ahead log, and knowing that explains the performance envelope. Changes are written to the log before the data pages, a commit is durable the moment its log record is on stable storage, and recovery replays the log to redo committed work and undo the rest. Because the bottleneck is the flush rather than the bytes, databases batch concurrent commits into one fsync, which is why per-transaction throughput improves under concurrency rather than degrading. It also explains a historic class of data loss: drives that acknowledged a flush while the data sat in a volatile write cache broke durability without breaking anything the database could detect.",
+      "Atomicity and durability both come out of one mechanism, the write-ahead log, and knowing that explains the performance envelope. Changes are written to the log before the data pages, a commit is durable the moment its log record is on stable storage, and recovery replays the log to redo committed work, and in undo-log engines such as InnoDB rolls back the rest, while Postgres simply ignores uncommitted row versions. Because the bottleneck is the flush rather than the bytes, databases batch concurrent commits into one fsync, which is why per-transaction throughput improves under concurrency rather than degrading. It also explains a historic class of data loss: drives that acknowledged a flush while the data sat in a volatile write cache broke durability without breaking anything the database could detect.",
     ],
         why: "'We use a relational database so we get ACID' is only true at the isolation level you actually configured. Knowing your default is the difference between a guarantee and an assumption.",
         check: {
@@ -865,7 +865,7 @@ export const foundations: Card[] = [
         },
         checks: [
           {
-            prompt: "Why do most databases default to read committed rather than serialisable?",
+            prompt: "Why do many databases default to something weaker than serialisable?",
             options: [
               "Serialisable is not implemented by every storage engine in common use",
               "Full isolation costs either waiting on locks or retrying aborted work",
@@ -881,7 +881,7 @@ export const foundations: Card[] = [
             options: [
               "Atomicity, since a partially applied transaction may survive a crash",
               "Isolation, because other transactions can observe uncommitted rows",
-              "Durability, risking the last fraction of a second of commits in a crash",
+              "Durability, risking the last second or so of commits in a crash",
               "Consistency, because constraints are checked asynchronously afterwards",
             ],
             correctIndex: 2,
@@ -931,7 +931,7 @@ export const foundations: Card[] = [
         body: [
           "An index is a sorted structure, in nearly every case a B-tree, that turns a full table scan into a targeted lookup. On a large table that is the difference between reading a million pages and reading four, which is why the first index on a hot query is often a thousandfold improvement and the fifteenth is not.",
           "Every index must be maintained on write, so each one slows inserts, updates and deletes and occupies disk and memory. An unused index is pure cost with no benefit, and most mature databases can tell you which of theirs have never been scanned. Removing those is the rare optimisation that improves writes without risking reads.",
-          "Composite indexes follow the prefix rule, which is the single most useful piece of indexing knowledge: an index on (a, b) serves a query on a, and on a and b together, and cannot seek on b alone. It is a phone book ordered by surname then first name. Choosing the column order is choosing which queries the index can answer, and the usual guidance is equality columns first, then the range or ordering column.",
+          "Composite indexes follow the prefix rule, which is the single most useful piece of indexing knowledge: an index on (a, b) serves a query on a, and on a and b together, and cannot seek on b alone, though newer engines such as Postgres 18 can skip across a leading column with few distinct values at a cost. It is a phone book ordered by surname then first name. Choosing the column order is choosing which queries the index can answer, and the usual guidance is equality columns first, then the range or ordering column.",
           "A covering index is the next step: if the index contains every column the query needs, the database answers from the index without touching the table at all. On a read-heavy endpoint that removes half the work, and it is why adding one included column sometimes beats adding a cache.",
           "There are ways to disable an index by accident, and they are worth memorising because each looks harmless in review. Wrapping the column in a function, comparing it against a different type so the database has to cast, and starting a LIKE pattern with a wildcard all mean the index's ordering no longer matches the question being asked. Expression indexes exist for the first case, when the function is genuinely needed.",
           "Finally, indexes are not only B-trees. Hash indexes serve equality alone, GIN and inverted indexes serve containment and full text, and BRIN indexes are tiny and effective for columns that correlate with physical order, such as an append-only timestamp. Recognising when the default is the wrong shape is worth more than tuning the default.",
@@ -1023,7 +1023,7 @@ export const foundations: Card[] = [
           prompt: "What is the real cost of denormalising?",
           options: [
             "Every duplicated copy is another place the data can drift out of sync",
-            "Writes get slower, since each one now has to touch several tables",
+            "Reads get slower, since each one must reconcile the duplicated copies",
             "The planner loses the foreign key it used to choose a join order",
             "Extra disk space, which stops being negligible at large row counts",
           ],
@@ -1098,7 +1098,7 @@ export const foundations: Card[] = [
         body: [
           "Relational databases are the default for reasons that are easy to undervalue until they are gone: you can query the data in ways nobody anticipated, the database enforces constraints rather than trusting every writer, and a transaction can span several rows in several tables. Choose otherwise with a reason you can state in a sentence.",
           "Document stores suit data that is read as a whole unit and whose shape varies per record: a product with wildly different attributes per category, an event payload, a document that genuinely is a document. The gain is that the record matches the object, and the loss is that a question the schema did not anticipate becomes a scan or a second copy of the data.",
-          "Key-value stores serve lookups by one known key at very high volume, and nothing else. Wide-column stores such as Cassandra sit near them and are designed around the query: you model the tables from the access patterns, accept duplication as normal, and get linear write scaling and no ad hoc querying at all.",
+          "Key-value stores serve lookups by one known key at very high volume, and nothing else. Wide-column stores such as Cassandra sit near them and are designed around the query: you model the tables from the access patterns, accept duplication as normal, and get linear write scaling and very little ad hoc querying.",
           "The honest summary is that most applications fit a relational model, and a managed Postgres will carry far more load than most products ever see. It also handles JSON well, with indexing on document fields, which covers the semi-structured part of a schema without a second database and a second operational burden.",
           "Schemaless is the claim that deserves the most scepticism, because there is always a schema: it either lives in the database, where it is enforced once, or in every piece of code that reads the data, where each has its own slightly different idea of what a record looks like. The second option is not the absence of a schema, it is a schema nobody can query and nobody maintains.",
           "The strongest argument for a second store is a genuinely different access pattern rather than a performance claim: full text search, time series at high ingest rates, a graph traversal that would be a self-join twelve levels deep. Those are real, and they are much rarer than the number of polyglot architectures in the wild suggests.",
@@ -1131,7 +1131,7 @@ export const foundations: Card[] = [
           {
             prompt: "Which is the strongest reason to add a second datastore alongside Postgres?",
             options: [
-              "Write throughput has reached the limits of a single primary instance",
+              "The engineers want hands-on experience with a different database",
               "The team prefers a document model for new services being written",
               "An access pattern Postgres serves badly, such as high-rate time series",
               "Schema migrations have become slow enough to delay every release",
@@ -1196,7 +1196,7 @@ export const foundations: Card[] = [
           "Transaction pooling has a price, and it is specific: anything whose lifetime exceeds a transaction stops working, because the next statement may arrive on a different server connection. Session variables, temporary tables, advisory locks, LISTEN and NOTIFY, and prepared statements are the usual casualties, and prepared statements are the one that bites hardest because ORMs and drivers often use them silently. Modern poolers can track and replay prepared statements per connection, which removes most of that, and it is worth confirming rather than assuming.",
           "Serverless makes the whole problem sharper rather than different. Instance count follows traffic and each instance opens its own connections, so demand for slots peaks exactly when the database is busiest, and a function that scales to a thousand concurrent invocations will ask for a thousand connections from something that can serve two hundred. That is why every serverless platform either ships a pooler or expects you to put one in front, and why a data API over HTTP is the other common answer: it removes the connection from the equation entirely.",
         ],
-        why: "This is the failure that looks like a database problem and is not. The database is fine; you have exhausted its connection slots. Adding read replicas does not help, and a pooler does.",
+        why: "This is the failure that looks like a database problem and is not. The database is fine; you have exhausted its connection slots. Adding read replicas does not address the cause, and a pooler does.",
         inPractice: "PgBouncer in transaction mode, or a managed equivalent such as Supabase's pooler or RDS Proxy, is the standard fix.",
         check: {
           prompt: "A serverless API starts failing with 'too many connections' under load. Best first fix?",
@@ -1263,9 +1263,9 @@ export const foundations: Card[] = [
         title: "Processes, threads and async",
         level: "advanced",
         body: [
-          "Processes have separate memory and are isolated: one crashing does not take the others with it, and communication between them costs a copy through the kernel. Threads share memory within a process, which makes communication free and data races possible in the same breath. Async runs many tasks on one thread, switching whenever a task waits, which makes concurrency cheap and parallelism impossible.",
-          "The distinction that matters is concurrency versus parallelism. Concurrency is dealing with many things at once, which is a structure. Parallelism is doing many things at once, which needs cores. Async gives you the first and none of the second, and most of the confusion in this area comes from a system that needed the second being given the first.",
-          "Async suits IO-bound work, where tasks spend most of their time waiting on a network or a disk. A web handler that spends 95% of its time waiting on a database can serve hundreds of concurrent requests from one thread, because at any moment nearly all of them are parked. That is not a trick, it is the correct shape for work that is mostly waiting.",
+          "Processes have separate memory and are isolated: one crashing does not take the others with it, and communication between them costs a copy through the kernel. Threads share memory within a process, which makes communication free and data races possible in the same breath. Async runs many tasks on one thread, switching whenever a task waits, which makes concurrency cheap and, on a single loop, gives no parallelism.",
+          "The distinction that matters is concurrency versus parallelism. Concurrency is dealing with many things at once, which is a structure. Parallelism is doing many things at once, which needs cores. A single event loop gives you the first and none of the second, and most of the confusion in this area comes from a system that needed the second being given the first.",
+          "Async suits IO-bound work, where tasks spend most of their time waiting on a network or a disk. A web handler that spends 99% of its time waiting on a database can keep around a hundred requests in flight on one thread, because at any moment nearly all of them are parked. By Little's law the ceiling is the reciprocal of the share of time each request spends on the CPU, so a handler that waits 95% of the time saturates the thread at about twenty. That is not a trick, it is the correct shape for work that is mostly waiting.",
           "It does nothing for CPU-bound work, because there is no waiting to exploit. A CPU-heavy function in Node or in Python's asyncio blocks the event loop until it returns, and every other request on that loop waits, including the health check. This is why an image resize or a large JSON parse dropped into an async handler produces a service that is fast until someone uploads a large photograph.",
           "The costs of threads are worth naming, because the usual advice to just use threads has a bill. Each one carries a stack, typically measured in megabytes of reserved address space, so tens of thousands of threads is not a plan. Every context switch costs the kernel a few microseconds and evicts cache lines that were warm. And shared memory means locks, which means contention and the possibility of deadlock. Async avoids all three by making the switching explicit and cooperative, at the cost of one badly behaved task ruining everything. In practice the answer is usually all three in layers: processes for isolation and for using every core, a small pool of threads inside each for CPU-bound work, and async for the IO-bound majority. The question is never which model is best, it is what this particular work waits on, and there is usually more than one answer in one service.",
       "The numbers behind the advice are worth carrying. A thread's stack is reserved address space rather than resident memory, so the megabyte figure overstates the real cost, but a context switch still costs a few microseconds and, more importantly, evicts the cache the previous thread had warmed. At high switch rates that indirect cost dominates the direct one. This is why the C10K problem was never about memory: it was about a scheduler and a polling interface whose cost grew with the number of connections rather than with the number that were actually ready.",
@@ -1351,7 +1351,7 @@ export const foundations: Card[] = [
           "Locks prevent it by serialising access, and they are the first instinct because they are the most obvious. The costs are contention, since everyone waits their turn on the hot row, and deadlock, when two paths take the same two locks in opposite orders and each waits for the other forever. Deadlock is preventable by always acquiring locks in a fixed global order, which is a rule that has to be written down somewhere because it cannot be enforced by the type system.",
           "The better fix is usually to remove the gap rather than guard it. An atomic increment does the read and the write as one operation the database cannot interleave. A conditional update, set stock to 0 where stock is currently 1, fails cleanly when someone else got there first, and the caller retries or reports a conflict. Both turn a timing bug into a visible outcome.",
           "That conditional update is optimistic concurrency control, and the general form is a version column: read the row and its version, write with a condition that the version is unchanged, and bump it. Zero locks are held between the read and the write, which is the point, because the user's thinking time is not something to hold a lock across. It is the right default when conflicts are rare, and the wrong one when they are common, because every conflict costs a wasted round trip.",
-          "Pessimistic locking is the other half of that pair: take the lock first, hold it for the duration, and make everyone else wait. SELECT FOR UPDATE is the usual form. It is right when conflicts are frequent enough that retrying is more expensive than queueing, and it needs a timeout, because a lock held by a process that died is a lock held forever unless something reclaims it.",
+          "Pessimistic locking is the other half of that pair: take the lock first, hold it for the duration, and make everyone else wait. SELECT FOR UPDATE is the usual form. It is right when conflicts are frequent enough that retrying is more expensive than queueing, and it needs a timeout, because a transaction that stalls while holding the lock makes everyone else wait behind it.",
           "Distributed locks deserve suspicion. Once the lock lives in another system, a process can be paused by garbage collection, lose its lease, and resume believing it still holds it, while another process holds it for real. Fencing tokens are the standard mitigation: the lock hands out an increasing number, the resource rejects any write carrying a number lower than the highest it has seen, and the zombie's late write is refused. If you can restructure the problem to avoid needing the lock, that is almost always cheaper than getting this right.",
         ],
         why: "Reaching for a lock is the first instinct and rarely the best one. Making the operation atomic removes the race instead of guarding it, with no contention and no deadlock.",
@@ -1444,7 +1444,7 @@ export const foundations: Card[] = [
         ],
         why:
           "The interesting half is the concurrency, not the concept. Storing a key is easy; deciding what happens when two retries arrive at once, or when the first attempt died between charging the card and writing the result, is where the design actually lives.",
-        inPractice: "Stripe requires an idempotency key on payment creation for exactly this reason.",
+        inPractice: "Stripe accepts an idempotency key on every POST, including payment creation, for exactly this reason.",
         diagram: {
           "caption": "The key is what lets the server tell a retry from a new request",
           "columns": [
@@ -1624,7 +1624,7 @@ export const foundations: Card[] = [
           {
             prompt: "When is dropping data the correct response to overload?",
             options: [
-              "When the data can be regenerated later from a durable source",
+              "When the data is a customer order that someone is waiting on",
               "When the data is telemetry whose value expires almost immediately",
               "When the buffer holding it has exceeded its configured memory limit",
               "When the consumer has been unavailable for longer than the retention",

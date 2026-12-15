@@ -1,4 +1,4 @@
-import { usePageMeta } from "@/lib/hooks";
+import { usePageDwell, usePageMeta } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { Masthead, PageHeader, SiteFooter } from "./primitives";
 import { useEffect, useMemo, useState } from "react";
@@ -157,6 +157,7 @@ interface Snapshot {
 }
 
 export function BuildPage() {
+  usePageDwell("/build");
   usePageMeta(
     "Build a system",
     "Ten questions about scale, budget and constraints, and a costed architecture with the reasoning attached at the end of them.",

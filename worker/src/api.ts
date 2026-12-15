@@ -4,6 +4,8 @@ import {
   renderAlertsText,
   renderReportEmail,
   renderReportText,
+  renderConfirmEmail,
+  renderConfirmText,
   renderWelcomeEmail,
   renderWelcomeText,
   type ReportData,
@@ -148,11 +150,13 @@ interface RateState {
 async function rateCheck(env: ApiEnv, key: string, limit: number, windowSec: number): Promise<RateState> {
   const reset = Math.max(60, windowSec);
   if (!env.RATE) return { limited: false, limit, remaining: limit, reset };
+  const bucket = Math.floor(Date.now() / 1000 / reset);
+  const slot = `${key}:${bucket}`;
   try {
-    const raw = await env.RATE.get(key);
+    const raw = await env.RATE.get(slot);
     const n = raw ? Number(raw) : 0;
     if (n >= limit) return { limited: true, limit, remaining: 0, reset };
-    await env.RATE.put(key, String(n + 1), { expirationTtl: reset });
+    await env.RATE.put(slot, String(n + 1), { expirationTtl: reset * 2 });
     return { limited: false, limit, remaining: Math.max(0, limit - (n + 1)), reset };
   } catch {
     return { limited: false, limit, remaining: limit, reset };
@@ -338,7 +342,10 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
 
     const cacheable = prior.length === 0;
 
-    const cacheKey = `ans:${CONTENT_VERSION}:${topicId || "-"}:${question.toLowerCase().replace(/\s+/g, " ").slice(0, 200)}`;
+    const normalised = question.toLowerCase().replace(/\s+/g, " ").trim();
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalised));
+    const fingerprint = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 32);
+    const cacheKey = `ans:${CONTENT_VERSION}:${topicId || "-"}:${fingerprint}`;
 
     let result: { text: string; model: string; attempts: { model: string; reason: string }[] } | undefined;
 
@@ -610,9 +617,9 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
           body: JSON.stringify({
             session_key: session,
             last_seen: new Date().toISOString(),
-            referrer: b?.referrer?.slice(0, 300) ?? null,
-            country,
-            device,
+            ...(typeof b?.referrer === "string" && b.referrer ? { referrer: b.referrer.slice(0, 300) } : {}),
+            ...(country ? { country } : {}),
+            ...(device && device !== "unknown" ? { device } : {}),
           }),
         });
         if (b?.event === "quiz" && typeof b.chosen === "number") {
@@ -635,7 +642,7 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
               )
               .run();
           }
-        } else if (b?.path) {
+        } else if (b?.path && b?.event !== "quiz" && b?.event !== "click") {
           await sb(env, "page_views", {
             method: "POST",
             body: JSON.stringify({
@@ -682,12 +689,16 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
       console.log(JSON.stringify({ at: "subscribe_honeypot", source: b?.source ?? "" }));
       return json({ ok: true }, 200, origin);
     }
-    if (typeof b?.renderedAt === "number" && Date.now() - b.renderedAt < 2000) {
-      console.log(JSON.stringify({ at: "subscribe_too_fast", ms: Date.now() - b.renderedAt }));
+    const sinceRender = typeof b?.renderedAt === "number" ? Date.now() - b.renderedAt : null;
+    if (sinceRender !== null && sinceRender >= 0 && sinceRender < 2000) {
+      console.log(JSON.stringify({ at: "subscribe_too_fast", ms: sinceRender }));
       return json({ ok: true }, 200, origin);
     }
 
-    if (env.TURNSTILE_SECRET && typeof b?.turnstileToken === "string" && b.turnstileToken) {
+    if (env.TURNSTILE_SECRET) {
+      if (typeof b?.turnstileToken !== "string" || !b.turnstileToken) {
+        return json({ error: "Could not verify that you are human." }, 400, origin);
+      }
       const form = new FormData();
       form.append("secret", env.TURNSTILE_SECRET);
       form.append("response", b.turnstileToken);
@@ -699,8 +710,8 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
         .then((r) => r.json() as Promise<{ success?: boolean; "error-codes"?: string[] }>)
         .catch(() => null);
 
-      if (verdict && verdict.success === false) {
-        console.log(JSON.stringify({ at: "subscribe_turnstile_failed", codes: verdict["error-codes"] ?? [] }));
+      if (!verdict || verdict.success !== true) {
+        console.log(JSON.stringify({ at: "subscribe_turnstile_failed", codes: verdict?.["error-codes"] ?? ["no-verdict"] }));
         return json({ ok: true }, 200, origin);
       }
     }
@@ -728,12 +739,12 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
     if (existing[0]) {
       await sb(env, `subscribers?id=eq.${existing[0].id}`, {
         method: "PATCH",
-        body: JSON.stringify({ token, status: "confirmed", confirmed_at: now }),
+        body: JSON.stringify({ token, status: "pending", confirmed_at: null }),
       });
     } else {
       const created = await sb(env, "subscribers", {
         method: "POST",
-        body: JSON.stringify({ email, token, source: b?.source ?? "site", status: "confirmed", confirmed_at: now }),
+        body: JSON.stringify({ email, token, source: b?.source ?? "site", status: "pending" }),
       });
       if (!created.ok) {
         console.log(JSON.stringify({ at: "subscribe_insert_failed", status: created.status }));
@@ -741,7 +752,69 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
       }
     }
 
-    if (env.RESEND_API_KEY && env.RESEND_AUDIENCE_ID) {
+    if (env.RESEND_API_KEY) {
+      const site = env.SITE_ORIGIN ?? "https://sumitgundawar.com";
+      const confirm = `${new URL(req.url).origin}/api/confirm?token=${token}`;
+
+      ctx.waitUntil(fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: env.MAIL_FROM ?? env.REPORT_FROM ?? "onboarding@resend.dev",
+
+          ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
+          to: [email],
+          subject: "Confirm your subscription",
+          text: renderConfirmText({ site, confirm }),
+          html: renderConfirmEmail({ site, confirm }),
+        }),
+      }).catch(() => {}));
+    }
+    return json({ ok: true }, 200, origin);
+  }
+
+  if (url.pathname === "/api/confirm" && req.method === "GET") {
+    const token = url.searchParams.get("token") ?? "";
+    const page = (msg: string) =>
+      new Response(
+        `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+         <body style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#0e1110;color:#e8eae9;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px;">
+         <div><p style="font-size:16px;">${msg}</p>
+         <p><a href="${env.SITE_ORIGIN ?? "https://sumitgundawar.com"}" style="color:#3dd68c;font-size:14px;">Back to the site</a></p></div>`,
+        { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    if (!/^[a-f0-9]{32}$/.test(token)) return page("That confirmation link is not valid.");
+    const res = await sb(env, `subscribers?token=eq.${token}&status=eq.pending&select=email`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ status: "confirmed", confirmed_at: new Date().toISOString() }),
+    });
+    const rows = (await res.json()) as { email?: string }[];
+    if (!rows.length) return page("That link has already been used, or has expired.");
+
+    const email = rows[0]?.email ?? "";
+    const site = env.SITE_ORIGIN ?? "https://sumitgundawar.com";
+    const unsub = `${new URL(req.url).origin}/api/unsubscribe?token=${token}`;
+
+    if (email && env.RESEND_API_KEY) {
+      ctx.waitUntil(
+        fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            from: env.MAIL_FROM ?? env.REPORT_FROM ?? "onboarding@resend.dev",
+            ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
+            to: [email],
+            subject: "You are on the list",
+            headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+            text: renderWelcomeText({ site, unsubscribe: unsub }),
+            html: renderWelcomeEmail({ site, unsubscribe: unsub }),
+          }),
+        }).catch(() => {}),
+      );
+    }
+
+    if (email && env.RESEND_API_KEY && env.RESEND_AUDIENCE_ID) {
       ctx.waitUntil(
         fetch(`https://api.resend.com/audiences/${env.RESEND_AUDIENCE_ID}/contacts`, {
           method: "POST",
@@ -762,74 +835,56 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
       );
     }
 
-    if (env.RESEND_API_KEY) {
-      const site = env.SITE_ORIGIN ?? "https://sumitgundawar.com";
-      const unsub = `${new URL(req.url).origin}/api/unsubscribe?token=${token}`;
-
-      ctx.waitUntil(fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: env.MAIL_FROM ?? env.REPORT_FROM ?? "onboarding@resend.dev",
-
-          ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
-          to: [email],
-          subject: "You are on the list",
-
-          headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-          text: renderWelcomeText({ site, unsubscribe: unsub }),
-          html: renderWelcomeEmail({ site, unsubscribe: unsub }),
-        }),
-      }).catch(() => {}));
-    }
-    return json({ ok: true }, 200, origin);
-  }
-
-  if (url.pathname === "/api/confirm" && req.method === "GET") {
-    const token = url.searchParams.get("token") ?? "";
-    const page = (msg: string) =>
-      new Response(
-        `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-         <body style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#0e1110;color:#e8eae9;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px;">
-         <div><p style="font-size:16px;">${msg}</p>
-         <p><a href="${env.SITE_ORIGIN ?? "https://sumitgundawar.com"}" style="color:#3dd68c;font-size:14px;">Back to the site</a></p></div>`,
-        { headers: { "Content-Type": "text/html; charset=utf-8" } },
-      );
-    if (!/^[a-f0-9]{32}$/.test(token)) return page("That confirmation link is not valid.");
-    const res = await sb(env, `subscribers?token=eq.${token}&status=eq.pending`, {
-      method: "PATCH",
-      headers: { Prefer: "return=representation" },
-      body: JSON.stringify({ status: "confirmed", confirmed_at: new Date().toISOString() }),
-    });
-    const rows = (await res.json()) as unknown[];
-    return page(rows.length ? "Confirmed. Thank you." : "That link has already been used, or has expired.");
+    return page("Confirmed. Thank you.");
   }
 
   if (url.pathname === "/api/unsubscribe" && (req.method === "GET" || req.method === "POST")) {
     const token = url.searchParams.get("token") ?? "";
-    if (/^[a-f0-9]{32}$/.test(token)) {
-      const rows = await sb(env, `subscribers?token=eq.${token}&select=email`, {
-        method: "PATCH",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }),
-      }).then((r) => r.json() as Promise<{ email: string }[]>);
+    const shell = (msg: string, extra = "") =>
+      new Response(
+        `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+         <body style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#0e1110;color:#e8eae9;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px;">
+         <div><p style="font-size:16px;">${msg}</p>${extra}</div>`,
+        { headers: { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" } },
+      );
 
-      const email = rows[0]?.email;
-      if (email && env.RESEND_API_KEY && env.RESEND_AUDIENCE_ID) {
-        await fetch(
-          `https://api.resend.com/audiences/${env.RESEND_AUDIENCE_ID}/contacts/${encodeURIComponent(email)}`,
-          {
-            method: "PATCH",
-            headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ unsubscribed: true }),
-          },
-        ).catch(() => {});
-      }
+    if (!/^[a-f0-9]{32}$/.test(token)) return shell("That unsubscribe link is not valid.");
+
+    if (req.method === "GET") {
+      return shell(
+        "Leave the newsletter?",
+        `<form method="POST" action="/api/unsubscribe?token=${token}">
+           <button type="submit" style="margin-top:16px;padding:10px 18px;font-size:15px;background:#3dd68c;color:#0e1110;border:0;border-radius:6px;cursor:pointer;">Unsubscribe</button>
+         </form>`,
+      );
     }
-    return new Response(
-      `<!doctype html><meta charset=utf-8><body style="font-family:-apple-system,sans-serif;background:#0e1110;color:#e8eae9;display:grid;place-items:center;height:100vh;margin:0;">Unsubscribed. You will not be emailed again.`,
-      { headers: { "Content-Type": "text/html; charset=utf-8" } },
-    );
+
+    const res = await sb(env, `subscribers?token=eq.${token}&select=email`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }),
+    });
+    if (!res.ok) {
+      console.log(JSON.stringify({ at: "unsubscribe_failed", status: res.status }));
+      return new Response(
+        `<!doctype html><meta charset=utf-8><body style="font-family:-apple-system,sans-serif;background:#0e1110;color:#e8eae9;display:grid;place-items:center;height:100vh;margin:0;">Could not unsubscribe you just now. Please try that link again.`,
+        { status: 500, headers: { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" } },
+      );
+    }
+    const rows = (await res.json().catch(() => [])) as { email?: string }[];
+
+    const email = Array.isArray(rows) ? rows[0]?.email : undefined;
+    if (email && env.RESEND_API_KEY && env.RESEND_AUDIENCE_ID) {
+      await fetch(
+        `https://api.resend.com/audiences/${env.RESEND_AUDIENCE_ID}/contacts/${encodeURIComponent(email)}`,
+        {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ unsubscribed: true }),
+        },
+      ).catch(() => {});
+    }
+    return shell("Unsubscribed. You will not be emailed again.");
   }
 
   if (url.pathname === "/api/progress" && req.method === "POST") {
@@ -851,7 +906,7 @@ export async function handleApi(req: Request, env: ApiEnv, ctx: ExecutionContext
       return json({ progress: out }, 200, origin);
     }
 
-    if (!b?.topicId || !TOPICS[b.topicId]) return json({ error: "unknown topic" }, 400, origin);
+    if (!b?.topicId || !Object.hasOwn(TOPICS, b.topicId)) return json({ error: "unknown topic" }, 400, origin);
     ctx.waitUntil(
       sb(env, "learn_progress", {
         method: "POST",
@@ -893,15 +948,17 @@ export function normaliseDashes(s: string): string {
   );
 }
 
-async function callList<T>(env: ApiEnv, fn: string, args: Record<string, unknown>): Promise<T[]> {
+async function callList<T>(env: ApiEnv, fn: string, args: Record<string, unknown>, health?: FetchHealth): Promise<T[]> {
   try {
     const res = await sb(env, `rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
     const body = (await res.json()) as unknown;
     if (Array.isArray(body)) return body as T[];
     console.log(JSON.stringify({ at: "report_rpc_unavailable", fn, status: res.status, body: JSON.stringify(body).slice(0, 200) }));
+    if (health) health.failed += 1;
     return [];
   } catch (error) {
     console.log(JSON.stringify({ at: "report_rpc_threw", fn, error: error instanceof Error ? error.message : String(error) }));
+    if (health) health.failed += 1;
     return [];
   }
 }
@@ -942,34 +999,42 @@ async function clicksFromD1(env: ApiEnv, days: number): Promise<ReportData["clic
   }
 }
 
-function pgSelect(env: ApiEnv) {
+interface FetchHealth {
+  failed: number;
+}
+
+function pgSelect(env: ApiEnv, health?: FetchHealth) {
   return async (path: string): Promise<unknown> => {
     try {
       const res = await sb(env, path);
       if (!res.ok) {
         console.log(JSON.stringify({ at: "analytics_select_failed", status: res.status, path: path.slice(0, 80) }));
+        if (health) health.failed += 1;
         return [];
       }
       return await res.json();
     } catch (error) {
       console.log(JSON.stringify({ at: "analytics_select_threw", error: error instanceof Error ? error.message : String(error) }));
+      if (health) health.failed += 1;
       return [];
     }
   };
 }
 
 export async function reportData(env: ApiEnv, days = 7): Promise<ReportData> {
+  const health: FetchHealth = { failed: 0 };
+  const select = pgSelect(env, health);
   const [digest, engagement, struggling, dropoff, shape, clicks, pages, sources, audience] = await Promise.all([
-    callList<ReportData["digest"][number]>(env, "weekly_digest", { days }),
-    callList<ReportData["engagement"][number]>(env, "topic_engagement", { days }),
-    callList<ReportData["struggling"][number]>(env, "struggling_topics", { days, min_answers: 5 }),
-    callList<ReportData["dropoff"][number]>(env, "drop_off_topics", { days }),
+    callList<ReportData["digest"][number]>(env, "weekly_digest", { days }, health),
+    callList<ReportData["engagement"][number]>(env, "topic_engagement", { days }, health),
+    callList<ReportData["struggling"][number]>(env, "struggling_topics", { days, min_answers: 5 }, health),
+    callList<ReportData["dropoff"][number]>(env, "drop_off_topics", { days }, health),
 
-    visitShape(pgSelect(env), days),
+    visitShape(select, days),
     clicksFromD1(env, days),
-    pagePopularity(pgSelect(env), days),
-    trafficSources(pgSelect(env), days),
-    audienceSplit(pgSelect(env), days),
+    pagePopularity(select, days),
+    trafficSources(select, days),
+    audienceSplit(select, days),
   ]);
 
   return {
@@ -983,6 +1048,7 @@ export async function reportData(env: ApiEnv, days = 7): Promise<ReportData> {
     sources: sources.map((s) => ({ ...s, source: safeId(s.source) })),
     audience: audience.map((a) => ({ ...a, dimension: safeId(a.dimension), value: safeId(a.value) })),
     days,
+    degraded: health.failed > 0,
   };
 }
 
@@ -1033,7 +1099,23 @@ export async function runAlerts(env: ApiEnv): Promise<string[]> {
   const fired: string[] = [];
   const say = (s: string) => fired.push(s);
 
-  const rows = async (path: string) => sb(env, path).then((r) => r.json() as Promise<Record<string, unknown>[]>);
+  let readFailed = false;
+  const rows = async (path: string): Promise<Record<string, unknown>[]> => {
+    try {
+      const res = await sb(env, path);
+      const body = res.ok ? await res.json().catch(() => null) : null;
+      if (!res.ok || !Array.isArray(body)) {
+        readFailed = true;
+        console.log(JSON.stringify({ at: "alerts_read_failed", status: res.status, path: path.slice(0, 60) }));
+        return [];
+      }
+      return body as Record<string, unknown>[];
+    } catch (error) {
+      readFailed = true;
+      console.log(JSON.stringify({ at: "alerts_read_threw", error: error instanceof Error ? error.message : String(error) }));
+      return [];
+    }
+  };
   const since = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 
   const lastAnswers = await rows(
@@ -1055,14 +1137,18 @@ export async function runAlerts(env: ApiEnv): Promise<string[]> {
   const struggling = (await sb(env, "rpc/struggling_topics", {
     method: "POST",
     body: JSON.stringify({ days: 7, min_answers: 12 }),
-  }).then((r) => r.json())) as { topic_id: string; wrong_pct: number; answers: number }[];
-  for (const t of struggling.filter((x) => x.wrong_pct >= 80)) {
+  }).then((r) => r.json()).catch(() => [])) as { topic_id: string; wrong_pct: number; answers: number }[];
+  for (const t of (Array.isArray(struggling) ? struggling : []).filter((x) => x.wrong_pct >= 80)) {
     say(`"${t.topic_id}" is being answered wrong by ${t.wrong_pct}% of ${t.answers} people. That is usually the explanation, not the question.`);
   }
 
   const unsynced = await rows(`subscribers?select=email&status=eq.confirmed&synced_to_resend=is.false&limit=25`);
   if (unsynced.length >= 5) {
     say(`${unsynced.length} confirmed subscribers have not reached the Resend audience. They will miss the next broadcast.`);
+  }
+
+  if (readFailed) {
+    say("Some alert queries could not be read from the database, so this run is incomplete. Silence here does not mean all is well.");
   }
 
   return fired;
@@ -1181,9 +1267,13 @@ export async function handleBroadcast(req: Request, env: NewsletterEnv): Promise
   if (Array.isArray(body.to) && body.to.length) {
     recipients = body.to.slice(0, 50).map((email) => ({ email, token: "test" }));
   } else {
-    recipients = (await sb(env, "subscribers?select=email,token&status=eq.confirmed&limit=5000").then(
-      (r) => r.json() as Promise<{ email: string; token: string }[]>,
-    )) ?? [];
+    const res = await sb(env, "subscribers?select=email,token&status=eq.confirmed&limit=5000");
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    if (!res.ok || !Array.isArray(body)) {
+      console.log(JSON.stringify({ at: "broadcast_recipients_failed", status: res.status }));
+      return json({ error: "could not read the subscriber list" }, 502, env.SITE_ORIGIN ?? "*");
+    }
+    recipients = body as { email: string; token: string }[];
   }
 
   if (!recipients.length) return json({ ok: true, queued: 0, note: "no confirmed subscribers" }, 200, env.SITE_ORIGIN ?? "*");
